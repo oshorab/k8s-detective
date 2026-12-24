@@ -1,0 +1,38 @@
+# The credential for `detective apply`. The agent never has it. It can patch a
+# few kinds in the shop namespace, and cannot create, delete, read Secrets, or
+# change access control.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: detective-fixer
+  namespace: detective-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: detective-fixer
+  namespace: shop
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+  - apiGroups: [""]
+    resources: [services, resourcequotas]
+    verbs: [get, patch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: detective-fixer
+  namespace: shop
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: detective-fixer
+subjects:
+  - kind: ServiceAccount
+    name: detective-fixer
+    namespace: detective-system

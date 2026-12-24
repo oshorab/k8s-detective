@@ -1,6 +1,8 @@
 # Guardrail layer 2: the investigation tools authenticate as this
-# ServiceAccount. It can only get and list, and it cannot see Secrets or
-# ConfigMaps (which often hold credentials by mistake).
+# ServiceAccount. It can only get and list. It cannot see Secrets, or any
+# ConfigMap except the cluster DNS config (they often hold credentials by
+# mistake). Its one exec permission is for the fixed dns-debug pod below, which
+# has no credentials of its own.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -46,6 +48,9 @@ rules:
   - apiGroups: [storage.k8s.io]
     resources: [storageclasses]
     verbs: [get, list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -59,3 +64,75 @@ subjects:
   - kind: ServiceAccount
     name: detective-reader
     namespace: detective-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: detective-dns-config
+  namespace: kube-system
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [coredns]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: detective-dns-config
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: detective-dns-config
+subjects:
+  - kind: ServiceAccount
+    name: detective-reader
+    namespace: detective-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: detective-dns-debug
+  namespace: detective-system
+rules:
+  - apiGroups: [""]
+    resources: [pods/exec]
+    resourceNames: [dns-debug]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: detective-dns-debug
+  namespace: detective-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: detective-dns-debug
+subjects:
+  - kind: ServiceAccount
+    name: detective-reader
+    namespace: detective-system
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dns-debug
+  namespace: detective-system
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+  containers:
+    - name: dns
+      image: registry.k8s.io/e2e-test-images/agnhost:2.53
+      args: [pause]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}

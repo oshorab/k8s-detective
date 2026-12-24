@@ -25,7 +25,7 @@ def make_diagnosis():
                 "resource": {"kind": kind, "name": name, "namespace": namespace},
                 "evidence": [{"source": "k8s_get", "finding": "x"}],
                 "confidence": "high",
-                "proposed_fix": {"summary": "x", "change": "x"},
+                "proposed_fix": {"summary": "x", "patch": None, "manual_steps": "x"},
             }
         )
 

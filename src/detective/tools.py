@@ -8,32 +8,36 @@ or a raw command. Layer 2 is the read-only ClusterRole in cluster/rbac.yaml.
 from __future__ import annotations
 
 import re
+from typing import Literal, get_args
 
 from detective import kubectl
 from detective.config import reader_kubeconfig
 
-ALLOWED_KINDS = frozenset(
-    {
-        "daemonsets",
-        "deployments",
-        "endpointslices",
-        "ingresses",
-        "namespaces",
-        "networkpolicies",
-        "nodes",
-        "persistentvolumeclaims",
-        "persistentvolumes",
-        "pods",
-        "replicasets",
-        "resourcequotas",
-        "serviceaccounts",
-        "services",
-        "statefulsets",
-        "storageclasses",
-    }
-)
+# The agent sees these choices in the tool schema. The functions check them again.
+Kind = Literal[
+    "daemonsets",
+    "deployments",
+    "endpointslices",
+    "ingresses",
+    "namespaces",
+    "networkpolicies",
+    "nodes",
+    "persistentvolumeclaims",
+    "persistentvolumes",
+    "pods",
+    "replicasets",
+    "resourcequotas",
+    "rolebindings",
+    "roles",
+    "serviceaccounts",
+    "services",
+    "statefulsets",
+    "storageclasses",
+]
+Output = Literal["wide", "yaml"]
+ALLOWED_KINDS = frozenset(get_args(Kind))
 CLUSTER_SCOPED = frozenset({"namespaces", "nodes", "persistentvolumes", "storageclasses"})
-OUTPUT_FORMATS = frozenset({"wide", "yaml"})
+OUTPUT_FORMATS = frozenset(get_args(Output))
 
 MAX_LOG_LINES = 200
 MAX_OUTPUT_CHARS = 12_000
@@ -82,16 +86,15 @@ def _read(args: list[str], *, keep_end: bool = False) -> str:
 
 
 def k8s_get(
-    kind: str,
+    kind: Kind,
     namespace: str = "default",
     name: str | None = None,
     label_selector: str | None = None,
-    output: str = "wide",
+    output: Output = "wide",
 ) -> str:
     """List resources of one kind, or get one by name.
 
-    kind is a lowercase plural such as pods, services, deployments or
-    endpointslices. output is "wide" for a table or "yaml" for full detail.
+    output is "wide" for a table or "yaml" for full detail.
     label_selector looks like app=web,tier=api. Cannot be combined with name.
     """
     args = ["get", _kind(kind)]
@@ -111,7 +114,7 @@ def k8s_get(
     return _read(args)
 
 
-def k8s_describe(kind: str, name: str, namespace: str = "default") -> str:
+def k8s_describe(kind: Kind, name: str, namespace: str = "default") -> str:
     """Show the detail, conditions and related events for one resource."""
     return _read(["describe", _kind(kind), _name(name, "name"), *_scope(kind, namespace)])
 
@@ -142,4 +145,20 @@ def k8s_events(namespace: str = "default") -> str:
     )
 
 
-ALL_TOOLS = (k8s_get, k8s_describe, k8s_logs, k8s_events)
+def dns_lookup(hostname: str) -> str:
+    """Resolve a hostname from inside the cluster and show the full DNS answer.
+
+    Use the full name, such as web.default.svc.cluster.local.
+    """
+    if not _NAME.fullmatch(hostname):
+        raise RejectedInput(f"hostname {hostname!r} is not a valid DNS name")
+    dig = ["dig", "+time=2", "+tries=1", hostname, "A"]
+    return _read(["exec", "dns-debug", "--namespace", "detective-system", "--", *dig])
+
+
+def dns_config() -> str:
+    """Show the cluster DNS (CoreDNS) configuration."""
+    return _read(["get", "configmap", "coredns", "--namespace", "kube-system", "--output", "yaml"])
+
+
+ALL_TOOLS = (k8s_get, k8s_describe, k8s_logs, k8s_events, dns_lookup, dns_config)

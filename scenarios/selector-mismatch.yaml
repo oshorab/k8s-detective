@@ -1,0 +1,18 @@
+name: selector-mismatch
+title: Service has no endpoints
+symptom: The storefront can't reach the checkout service. Requests to it fail.
+namespace: shop
+break:
+  target: {kind: Service, name: checkout}
+  patch:
+    spec:
+      selector:
+        app: checkout-api
+broken_when:
+  get: endpointslices
+  selector: kubernetes.io/service-name=checkout
+  jsonpath: "{.items[*].endpoints[*].addresses[*]}"
+  matches: ^\s*$
+expected:
+  category: selector_mismatch
+  resource: {kind: Service, name: checkout}

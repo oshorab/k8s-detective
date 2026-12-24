@@ -1,0 +1,59 @@
+"""The structured diagnosis the agent must return."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class Category(StrEnum):
+    """Fixed list of root causes, so a diagnosis can be graded by exact match."""
+
+    env_config = "env_config"
+    image_reference = "image_reference"
+    memory_limit = "memory_limit"
+    probe_misconfigured = "probe_misconfigured"
+    selector_mismatch = "selector_mismatch"
+    network_policy = "network_policy"
+    dns = "dns"
+    storage_class = "storage_class"
+    resource_quota = "resource_quota"
+    rbac = "rbac"
+    iam_permission = "iam_permission"
+    subnet_tags = "subnet_tags"
+    security_group = "security_group"
+    cluster_access = "cluster_access"
+    unknown = "unknown"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Resource(_Strict):
+    kind: str = Field(description="Singular kind, for example Service or Deployment")
+    name: str
+    namespace: str
+
+
+class Evidence(_Strict):
+    source: str = Field(description="The tool call that showed this")
+    finding: str = Field(description="What it showed, quoting the decisive values")
+
+
+class ProposedFix(_Strict):
+    summary: str
+    change: str = Field(description="The exact YAML patch or setting to change")
+
+
+class Diagnosis(_Strict):
+    root_cause: str = Field(description="One or two sentences")
+    category: Category
+    resource: Resource = Field(
+        description="The resource whose configuration is wrong, not one that shows the symptom"
+    )
+    evidence: list[Evidence] = Field(min_length=1)
+    confidence: Literal["low", "medium", "high"]
+    proposed_fix: ProposedFix

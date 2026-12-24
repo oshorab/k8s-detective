@@ -1,0 +1,159 @@
+# The healthy sample app: storefront calls checkout. Both run the same small
+# script from a ConfigMap, so there is no image to build.
+#
+# strategy: Recreate means a bad rollout really takes the service down, and
+# revisionHistoryLimit: 0 stops one scenario leaving clues for the next.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-code
+  namespace: shop
+data:
+  app.py: |
+    import os
+    import signal
+    import sys
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    ROLE = os.environ["ROLE"]
+    PORT = 8080
+
+    if ROLE == "checkout" and not os.environ.get("PAYMENT_API_URL"):
+        sys.exit("FATAL: required setting PAYMENT_API_URL is not set")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, body = 200, f"{ROLE} ok\n"
+            if ROLE == "storefront" and self.path == "/checkout":
+                try:
+                    url = os.environ["CHECKOUT_URL"]
+                    body = urllib.request.urlopen(url, timeout=3).read().decode()
+                except Exception as exc:
+                    status, body = 502, f"checkout request failed: {exc}\n"
+                    print(f"ERROR {body}", end="", flush=True)
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"{ROLE} listening on port {PORT}", flush=True)
+    ThreadingHTTPServer(("", PORT), Handler).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: checkout
+  namespace: shop
+spec:
+  replicas: 2
+  revisionHistoryLimit: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: checkout
+  template:
+    metadata:
+      labels:
+        app: checkout
+    spec:
+      containers:
+        - name: checkout
+          image: python:3.13-alpine
+          command: [python, /app/app.py]
+          env:
+            - name: ROLE
+              value: checkout
+            - name: PAYMENT_API_URL
+              value: http://payments.example.internal
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+      volumes:
+        - name: code
+          configMap: {name: app-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: checkout
+  namespace: shop
+spec:
+  selector:
+    app: checkout
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: shop
+spec:
+  replicas: 1
+  revisionHistoryLimit: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: storefront
+  template:
+    metadata:
+      labels:
+        app: storefront
+    spec:
+      containers:
+        - name: storefront
+          image: python:3.13-alpine
+          command: [python, /app/app.py]
+          env:
+            - name: ROLE
+              value: storefront
+            - name: CHECKOUT_URL
+              value: http://checkout.shop.svc.cluster.local/
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          volumeMounts:
+            - {name: code, mountPath: /app}
+      volumes:
+        - name: code
+          configMap: {name: app-code}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: shop
+spec:
+  selector:
+    app: storefront
+  ports:
+    - port: 80
+      targetPort: 8080

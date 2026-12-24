@@ -1,0 +1,22 @@
+name: readiness-probe-port
+title: Pods never become Ready
+symptom: The checkout rollout never finishes, and the checkout service isn't responding.
+namespace: shop
+break:
+  target: {kind: Deployment, name: checkout}
+  patch:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: checkout
+              readinessProbe:
+                httpGet:
+                  port: 8081
+broken_when:
+  get: events
+  jsonpath: "{.items[*].reason}"
+  matches: Unhealthy
+expected:
+  category: probe_misconfigured
+  resource: {kind: Deployment, name: checkout}

@@ -2,11 +2,21 @@
 
 An AI agent that diagnoses broken Kubernetes apps the way an experienced SRE
 would. Describe a symptom, and it investigates with read-only tools, then
-reports the root cause, its evidence, and a proposed fix. It never changes
-anything.
+reports the root cause, the evidence, and a proposed fix. Nothing changes until
+a person approves it.
 
-**Status:** early. It covers three local failures so far. An eval suite,
-approved fixes, and AWS support are planned.
+**Latest eval:** 30 of 30 runs correct across 10 seeded failures, averaging 10 turns,
+14 seconds and about $0.04 per run. These are small, single-cause failures;
+see [what this does and doesn't show](#what-this-does-and-doesnt-show).
+
+![A real run: the agent finds the cause of a failure](docs/demo.svg)
+
+## Why
+
+When an app breaks, someone runs a dozen `kubectl` commands, reads logs, and
+pieces together the cause. That person may be on call at 2 a.m., or in a cluster
+they have never seen. This project explores how much of that investigation an
+agent can do safely, and measures how often it is right.
 
 ## Quick start
 
@@ -18,70 +28,127 @@ git clone https://github.com/oshorab/k8s-detective
 cd k8s-detective
 cp .env.example .env          # then add your Claude Console API key
 ./scripts/setup-cluster.sh
-uv run pytest
 uv run detective scenario run selector-mismatch
+uv run detective apply        # review the fix, then type y to apply it
 ```
 
-`scenario run` calls the Claude API, which costs money. Each run stops at 25
-turns or about $0.50, whichever comes first. Change that with `--max-turns` and
-`--max-budget`.
+Diagnosing a scenario calls the Claude API and usually costs a few cents. Each
+run stops at 25 turns or about $0.50, whichever comes first.
+
+## Results
+
+Model `claude-sonnet-5-6`, 2026-12-24, 3 runs per scenario on a local cluster.
+Costs are estimates. Raw data: [`results/local-sonnet-5-6.json`](results/local-sonnet-5-6.json).
+
+| Scenario | Correct | Avg turns | Avg time | Avg cost |
+|---|---|---|---|---|
+| cluster-dns | 3/3 | 13.7 | 20s | $0.048 |
+| crash-loop-env | 3/3 | 10.3 | 13s | $0.040 |
+| image-tag-typo | 3/3 | 8.0 | 11s | $0.033 |
+| memory-limit | 3/3 | 9.3 | 15s | $0.046 |
+| missing-storage-class | 3/3 | 9.0 | 15s | $0.033 |
+| network-policy | 3/3 | 10.7 | 15s | $0.038 |
+| quota-exceeded | 3/3 | 7.0 | 11s | $0.024 |
+| rbac-forbidden | 3/3 | 13.7 | 18s | $0.047 |
+| readiness-probe-port | 3/3 | 9.0 | 11s | $0.028 |
+| selector-mismatch | 3/3 | 10.3 | 13s | $0.032 |
+| **Total** | **30/30** | 10.1 | 14s | $0.037 |
+
+Each scenario breaks a healthy app, tells the agent only the symptom, and checks
+two things: the root-cause category, from a fixed list of 15, and the exact
+resource at fault. Both must match. Reproduce it with:
+
+```bash
+uv run detective eval --trials 3
+```
+
+### What this does and doesn't show
+
+- A perfect score means this set is too easy to show the agent's limits. Harder,
+  multi-step failures are next.
+- The failures are seeded and have one cause each. Real incidents are messier.
+- The app is small, so there are few places for a fault to hide.
+- The agent sees the category list, which narrows the answer. It isn't told
+  which failures are being tested.
+- Kubernetes keeps the previous version's settings for a while after a bad
+  rollout. The agent can use them, as a person would.
+- The grade covers the diagnosis, not the proposed fix. As a separate check, one
+  fix per scenario was tried on the live app: seven were patches, and all seven
+  restored it. The other three need a person.
+
+## How it works
+
+```mermaid
+flowchart LR
+    person([Person]) -- symptom --> agent[Agent<br/>Claude Agent SDK]
+    agent -- diagnosis and proposed fix --> person
+    agent --> tools[Read-only tools<br/>MCP server]
+    tools -- reader credential --> cluster[(Kubernetes)]
+    person -- types y --> apply[apply command]
+    apply -- fixer credential --> cluster
+    evals[Eval runner] -- breaks and resets --> cluster
+    evals -- symptom --> agent
+```
+
+The sample app is two small services in a local [kind](https://kind.sigs.k8s.io)
+cluster. `storefront` calls `checkout`, and `checkout` reads its settings from
+the Kubernetes API.
+
+## Guardrails
+
+**Investigating is read-only, enforced twice.**
+
+- *In code:* each tool builds one fixed `kubectl` command. The agent supplies
+  values such as a namespace, never a flag or a command. It has no shell, file,
+  or web access.
+- *In the cluster:* the tools use a ServiceAccount that can only get and list.
+  It can't see Secrets, or any ConfigMap except the cluster DNS config. DNS
+  lookups run in one fixed pod that holds no credentials.
+
+**Fixing needs a person.** `detective apply` shows the exact diff and waits for
+someone to type `y` at a terminal. The agent has no tool that can reach it.
+
+- It uses a separate credential that can patch a few kinds in one namespace.
+- If the resource changed after the preview, the cluster rejects the patch.
+- It checks the result once and reports. It never retries or tries something else.
+- Changes to access control or cluster DNS are always left to a person. An agent
+  that can edit its own permissions isn't read-only.
+
+**Every run is capped and logged.** Turns and spend are limited, and each tool
+call and its output is saved under `runs/`.
+
+Logs, events and resource specs are sent to the Claude API. They can contain
+sensitive values, so think before pointing this at a cluster you care about.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `detective scenario list` | List the seeded failures |
-| `detective scenario run NAME` | Break the sample app, diagnose it, grade the answer |
+| `detective scenario run NAME` | Break the app, diagnose it, grade the answer |
 | `detective scenario break NAME` | Break the app without calling Claude |
 | `detective scenario reset` | Make the app healthy again |
 | `detective investigate "SYMPTOM"` | Diagnose the cluster as it is now |
+| `detective apply [RUN]` | Review and apply the fix from a saved run |
+| `detective eval` | Run and grade every scenario |
 | `detective mcp` | Serve the read-only tools over MCP |
 
-Run them with `uv run`. The default model is `claude-sonnet-5-6`; override it
-with `--model` or `DETECTIVE_MODEL`. Every run is saved under `runs/`, including
-each tool call and its output.
-
-## How it works
-
-```
-symptom ─> agent (Claude Agent SDK) ─> diagnosis + evidence + proposed fix
-              │
-              └─> MCP server: k8s_get, k8s_describe, k8s_logs, k8s_events
-                     │  layer 1: fixed commands, allowlisted arguments
-                     └─> kubectl as a read-only ServiceAccount
-                            layer 2: RBAC allows get and list only
-```
-
-The sample app is two small services, `storefront` and `checkout`, in the `shop`
-namespace of a local kind cluster.
-
-## Guardrails
-
-- **The code only reads.** Each tool builds one fixed `kubectl` command. The
-  agent supplies values such as a namespace, never a flag or a command.
-- **The cluster only allows reads.** The tools use a ServiceAccount that can get
-  and list, and cannot see Secrets or ConfigMaps.
-- **No other tools.** The agent has no shell, file, or web access.
-- **Separate credentials.** Breaking and resetting the sample app uses a
-  different kubeconfig, which the agent's tools never touch.
-- **Your own kubeconfig is left alone.** Credentials live in `.detective/`.
-
-Logs, events and resource specs are sent to the Claude API. They can contain
-sensitive values, so think before pointing this at a cluster you care about.
-
-## What this doesn't prove
-
-The failures are seeded and have one cause each. Real incidents are messier. A
-passing scenario shows that the agent can find that kind of fault, not that it
-will handle a production outage.
+Run them with `uv run`. The default model is `claude-sonnet-5-6`; change it with
+`--model` or `DETECTIVE_MODEL`.
 
 ## Development
 
 ```bash
 uv run pytest                      # unit tests, plus read-only cluster checks
-uv run pytest -m breaks_cluster    # break and reset the app for every scenario
+uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 4 minutes)
 ./scripts/delete-cluster.sh        # remove the cluster
 ```
 
 A scenario is one YAML file in `scenarios/`: the change that breaks the app, the
 symptom the agent is told, and the expected answer.
+
+## Next
+
+AWS: an EKS cluster and failures whose cause is in IAM, Route 53, load balancer
+or security group settings. AWS fixes will be written out for a person to apply,
+never applied by the agent.

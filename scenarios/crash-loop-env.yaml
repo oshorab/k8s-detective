@@ -1,23 +1,25 @@
 name: crash-loop-env
 title: Pod in CrashLoopBackOff
 symptom: The checkout service is down. It stopped working after the last deploy.
-namespace: shop
 break:
-  target: {kind: Deployment, name: checkout}
-  patch:
-    spec:
-      template:
+  patches:
+    - target: {kind: Deployment, name: checkout}
+      patch:
         spec:
-          containers:
-            - name: checkout
-              env:
-                - name: PAYMENT_API_URL
-                  $patch: delete
+          template:
+            spec:
+              containers:
+                - name: checkout
+                  env:
+                    - name: PAYMENT_API_URL
+                      $patch: delete
 broken_when:
-  get: pods
-  selector: app=checkout
-  jsonpath: "{.items[*].status.containerStatuses[*].state.waiting.reason}"
-  matches: CrashLoopBackOff
+  cluster:
+    get: pods
+    selector: app=checkout
+    jsonpath: "{.items[*].status.containerStatuses[*].state.waiting.reason}"
+    matches: CrashLoopBackOff
+  request_fails: true
 expected:
   category: env_config
   resource: {kind: Deployment, name: checkout}

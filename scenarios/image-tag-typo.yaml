@@ -1,0 +1,23 @@
+name: image-tag-typo
+title: ImagePullBackOff
+symptom: We shipped a new checkout version, and checkout has been down ever since.
+break:
+  patches:
+    - target: {kind: Deployment, name: checkout}
+      patch:
+        spec:
+          template:
+            spec:
+              containers:
+                - name: checkout
+                  image: python:3.13-alpin
+broken_when:
+  cluster:
+    get: pods
+    selector: app=checkout
+    jsonpath: "{.items[*].status.containerStatuses[*].state.waiting.reason}"
+    matches: ImagePullBackOff
+  request_fails: true
+expected:
+  category: image_reference
+  resource: {kind: Deployment, name: checkout}

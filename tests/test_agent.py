@@ -34,6 +34,8 @@ def test_agent_gets_only_the_read_only_tools_and_hard_limits():
         "mcp__k8s__k8s_describe",
         "mcp__k8s__k8s_logs",
         "mcp__k8s__k8s_events",
+        "mcp__k8s__dns_lookup",
+        "mcp__k8s__dns_config",
     ]
     assert options.permission_mode == "dontAsk"
     assert options.strict_mcp_config and options.setting_sources == []

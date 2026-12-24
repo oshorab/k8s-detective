@@ -58,6 +58,7 @@ def test_names_cannot_smuggle_flags_or_commands(calls, bad):
         lambda: tools.k8s_logs(bad, "shop"),
         lambda: tools.k8s_logs("web", "shop", container=bad),
         lambda: tools.k8s_events(bad),
+        lambda: tools.dns_lookup(bad),
     ]
     for attempt in attempts:
         with pytest.raises(tools.RejectedInput):

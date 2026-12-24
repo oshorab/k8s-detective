@@ -1,0 +1,26 @@
+name: quota-exceeded
+title: New pods won't schedule
+symptom: We scaled checkout to 5 replicas for tonight's sale, but the extra pods never appear.
+break:
+  create:
+    - apiVersion: v1
+      kind: ResourceQuota
+      metadata:
+        name: shop-quota
+        namespace: shop
+      spec:
+        hard:
+          pods: "4"
+  patches:
+    - target: {kind: Deployment, name: checkout}
+      patch:
+        spec:
+          replicas: 5
+broken_when:
+  cluster:
+    get: events
+    jsonpath: "{.items[*].reason}"
+    matches: FailedCreate
+expected:
+  category: resource_quota
+  resource: {kind: ResourceQuota, name: shop-quota}

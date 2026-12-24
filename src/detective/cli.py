@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 from rich.console import Console
@@ -13,10 +16,12 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from detective import scenarios
+from detective import evals, fixes, scenarios
 from detective.agent import Event, Investigation, InvestigationError, investigate
-from detective.config import DEFAULT_MODEL, ROOT, Limits
+from detective.config import DEFAULT_MODEL, ROOT, RUNS_DIR, Limits
+from detective.fixes import FixError
 from detective.kubectl import KubectlError
+from detective.report import Diagnosis, ProposedFix
 from detective.runlog import RunLog
 from detective.scenarios import Grade, Scenario, ScenarioError
 
@@ -51,6 +56,12 @@ def _show_event(event: Event) -> None:
         console.print(f"  [yellow]tool error:[/] {escape(event.data['output'][:200])}")
 
 
+def _fix_text(fix: ProposedFix) -> str:
+    if fix.patch is None:
+        return fix.manual_steps or "No patch proposed."
+    return f"# patch {fix.patch.target.kind}/{fix.patch.target.name}\n{fix.patch.yaml.strip()}"
+
+
 def _show_diagnosis(result: Investigation) -> None:
     found = result.diagnosis
     where = f"{found.resource.kind}/{found.resource.name} in {found.resource.namespace}"
@@ -65,7 +76,7 @@ def _show_diagnosis(result: Investigation) -> None:
             f"[bold]Confidence[/]  {found.confidence}\n\n"
             f"[bold]Evidence[/]\n{evidence}\n\n"
             f"[bold]Proposed fix (not applied)[/]\n{escape(found.proposed_fix.summary)}\n\n"
-            f"{escape(found.proposed_fix.change)}",
+            f"{escape(_fix_text(found.proposed_fix))}",
             title="Diagnosis",
             expand=False,
         )
@@ -124,23 +135,30 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def _break(scenario: Scenario) -> None:
     with console.status("Resetting the sample app to healthy"):
-        scenarios.reset(scenario.namespace)
+        scenarios.reset()
     with console.status("Applying the failure"):
         scenarios.apply_break(scenario)
+
+
+def _run_scenario(args: argparse.Namespace, scenario: Scenario) -> tuple[Investigation, RunLog]:
+    """Investigate a scenario that is already broken, and save the graded result."""
+    log = RunLog(scenario.name)
+    try:
+        result = _investigate(args, scenario.symptom, scenarios.APP_NAMESPACE, log)
+    except InvestigationError as exc:
+        log.failure(str(exc), scenario=scenario.name)
+        raise
+    grade = scenarios.grade(scenario, result.diagnosis)
+    log.result(result, scenario=scenario.name, passed=grade.passed, grade=grade.model_dump())
+    return result, log
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     scenario = _get_scenario(args.name)
     _require_api_key()
     _break(scenario)
-    log = RunLog(scenario.name)
-    try:
-        result = _investigate(args, scenario.symptom, scenario.namespace, log)
-    except InvestigationError as exc:
-        log.failure(str(exc), scenario=scenario.name)
-        raise
+    result, log = _run_scenario(args, scenario)
     grade = scenarios.grade(scenario, result.diagnosis)
-    log.result(result, scenario=scenario.name, passed=grade.passed, grade=grade.model_dump())
     _show_diagnosis(result)
     _show_grade(scenario, grade)
     console.print(
@@ -148,6 +166,60 @@ def cmd_run(args: argparse.Namespace) -> int:
         "restore it with: uv run detective scenario reset[/]"
     )
     return 0 if grade.passed else 1
+
+
+def _show_results(result: evals.EvalResult) -> None:
+    def cells(row: evals.Row) -> list[str]:
+        return [
+            row.scenario,
+            f"{row.passed}/{row.trials}",
+            "-" if row.turns is None else f"{row.turns:.1f}",
+            "-" if row.seconds is None else f"{row.seconds:.0f}s",
+            "-" if row.cost_usd is None else f"${row.cost_usd:.3f}",
+        ]
+
+    rows, total = evals.summarize(result)
+    table = Table("Scenario", "Correct", "Avg turns", "Avg time", "Avg cost", show_footer=True)
+    for column, footer in zip(table.columns, cells(total), strict=True):
+        column.footer = footer
+    for row in rows:
+        table.add_row(*cells(row))
+    console.print(table)
+    console.print(f"{result.model}, estimated total cost ${result.cost_usd:.2f}")
+    for trial in result.trials:
+        if not trial.passed:
+            answer = trial.error or f"answered {trial.category} on {trial.resource}"
+            console.print(f"[red]wrong:[/] {trial.scenario} #{trial.trial}: {escape(answer)}")
+    if result.stopped_early:
+        console.print("[yellow]Stopped early: reached --max-total.[/]")
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    chosen = [_get_scenario(name) for name in args.scenario or scenarios.load_all()]
+    _require_api_key()
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = args.output or RUNS_DIR / f"eval-{stamp}.json"
+
+    def on_trial(trial: evals.Trial, so_far: evals.EvalResult) -> None:
+        so_far.save(path)
+        mark = "[green]correct[/]" if trial.passed else "[red]wrong[/]"
+        console.print(f"{trial.scenario} #{trial.trial}: {mark}\n")
+
+    result = evals.run(
+        chosen,
+        model=args.model,
+        trials=args.trials,
+        max_total_usd=args.max_total,
+        prepare=_break,
+        investigate=lambda scenario: _run_scenario(args, scenario)[0],
+        on_trial=on_trial,
+    )
+    with console.status("Resetting the sample app to healthy"):
+        scenarios.reset()
+    result.save(path)
+    _show_results(result)
+    console.print(f"[dim]Results saved to {path}[/]")
+    return 0 if result.trials and all(trial.passed for trial in result.trials) else 1
 
 
 def cmd_break(args: argparse.Namespace) -> int:
@@ -161,6 +233,64 @@ def cmd_reset(args: argparse.Namespace) -> int:
     with console.status("Resetting the sample app to healthy"):
         scenarios.reset()
     console.print("The sample app is healthy.")
+    return 0
+
+
+def _latest_run() -> Path:
+    runs = sorted(path.parent for path in RUNS_DIR.glob("*/result.json"))
+    if not runs:
+        raise UsageError("no saved runs yet. Start with: uv run detective scenario run NAME")
+    return runs[-1]
+
+
+def _load_run(directory: Path) -> tuple[dict, Diagnosis]:
+    try:
+        record = json.loads((directory / "result.json").read_text())
+        return record, Diagnosis.model_validate(record["diagnosis"])
+    except FileNotFoundError as exc:
+        raise UsageError(f"{directory} has no result.json") from exc
+    except (KeyError, ValueError) as exc:
+        raise UsageError(f"{directory} has no usable diagnosis") from exc
+
+
+def _approved() -> bool:
+    # Only a person at a terminal can approve. A piped "y" does not count.
+    if not sys.stdin.isatty():
+        raise UsageError("apply needs a person at an interactive terminal")
+    return console.input("Type [bold]y[/] to apply this change: ").strip() == "y"
+
+
+def _show_diff(diff: str) -> None:
+    colors = {"+": "green", "-": "red"}
+    for line in diff.splitlines()[2:]:
+        console.print(f"  {line}", style=colors.get(line[:1]), markup=False, highlight=False)
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    directory = args.run or _latest_run()
+    record, diagnosis = _load_run(directory)
+    console.print(f"[bold]Root cause:[/] {escape(diagnosis.root_cause)}")
+    console.print(f"[bold]Fix:[/] {escape(diagnosis.proposed_fix.summary)}\n")
+    plan = fixes.plan(diagnosis.proposed_fix)
+    console.print(f"[bold]{escape(plan.resource)}[/] in {escape(plan.namespace)}")
+    _show_diff(plan.diff)
+    if not _approved():
+        console.print("Nothing was changed.")
+        return 1
+    fixes.apply(plan)
+    # For a seeded scenario, also repeat the request that was failing.
+    symptom_gone = scenarios.request_succeeds if record.get("scenario") else None
+    with console.status("Applied. Checking that the problem is gone"):
+        remaining = fixes.verify(plan.namespace, symptom_gone)
+    outcome = {"resource": plan.resource, "diff": plan.diff, "remaining_problems": remaining}
+    (directory / "fix.json").write_text(json.dumps(outcome, indent=2) + "\n")
+    if remaining:
+        console.print("[red]Applied, but the problem is not fixed:[/]")
+        for problem in remaining:
+            console.print(f"  - {escape(problem)}")
+        console.print("Stopping here. Nothing else will be changed.")
+        return 1
+    console.print("[green]Fixed.[/] Pods are ready, services have endpoints, requests succeed.")
     return 0
 
 
@@ -198,6 +328,17 @@ def build_parser() -> argparse.ArgumentParser:
     brk.set_defaults(func=cmd_break)
     group.add_parser("reset", help="make the app healthy again").set_defaults(func=cmd_reset)
 
+    evaluate = commands.add_parser("eval", parents=[agent], help="run and grade every scenario")
+    evaluate.add_argument("--scenario", action="append", help="only this one (repeatable)")
+    evaluate.add_argument("--trials", type=int, default=1, help="runs per scenario")
+    evaluate.add_argument("--max-total", type=float, default=5.0, metavar="USD")
+    evaluate.add_argument("--output", type=Path, help="where to save the results JSON")
+    evaluate.set_defaults(func=cmd_eval)
+
+    fix = commands.add_parser("apply", help="review and apply the fix from a saved run")
+    fix.add_argument("run", nargs="?", type=Path, help="a folder in runs/ (default: the latest)")
+    fix.set_defaults(func=cmd_apply)
+
     commands.add_parser("mcp", help="serve the read-only tools over MCP").set_defaults(func=cmd_mcp)
     return parser
 
@@ -207,7 +348,7 @@ def main() -> None:
     args = build_parser().parse_args()
     try:
         sys.exit(args.func(args))
-    except (UsageError, KubectlError, ScenarioError, InvestigationError) as exc:
+    except (UsageError, KubectlError, ScenarioError, InvestigationError, FixError) as exc:
         Console(stderr=True).print(f"[red]error:[/] {escape(str(exc))}")
         sys.exit(2)
     except KeyboardInterrupt:

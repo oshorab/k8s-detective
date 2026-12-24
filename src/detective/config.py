@@ -10,11 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE_DIR = ROOT / ".detective"
 RUNS_DIR = ROOT / "runs"
 SCENARIOS_DIR = ROOT / "scenarios"
-SAMPLE_APP = ROOT / "cluster" / "sample-app.yaml"
+HEALTHY_MANIFESTS = (ROOT / "cluster" / "sample-app.yaml", ROOT / "cluster" / "coredns.yaml")
 
-# Two credentials on purpose. The investigation tools only ever use the reader.
-# The scenario runner uses the admin one to break and reset the sample app.
+# Three credentials on purpose. The investigation tools only ever use the reader.
+# `detective apply` uses the fixer, after a person approves. The scenario runner
+# uses the admin one to break and reset the sample app.
 ADMIN_KUBECONFIG = STATE_DIR / "admin.kubeconfig"
+FIXER_KUBECONFIG = STATE_DIR / "fixer.kubeconfig"
 DEFAULT_READER_KUBECONFIG = STATE_DIR / "reader.kubeconfig"
 
 DEFAULT_MODEL = "claude-sonnet-5-6"

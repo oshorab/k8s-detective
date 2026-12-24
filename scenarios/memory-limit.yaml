@@ -1,0 +1,25 @@
+name: memory-limit
+title: Pod OOMKilled
+symptom: Checkout keeps restarting, and customers can't pay.
+break:
+  patches:
+    - target: {kind: Deployment, name: checkout}
+      patch:
+        spec:
+          template:
+            spec:
+              containers:
+                - name: checkout
+                  resources:
+                    requests: {memory: 12Mi}
+                    limits: {memory: 12Mi}
+broken_when:
+  cluster:
+    get: pods
+    selector: app=checkout
+    jsonpath: "{.items[*].status.containerStatuses[*].lastState.terminated.reason}"
+    matches: OOMKilled
+  request_fails: true
+expected:
+  category: memory_limit
+  resource: {kind: Deployment, name: checkout}

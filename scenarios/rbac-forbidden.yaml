@@ -1,0 +1,17 @@
+name: rbac-forbidden
+title: App gets "forbidden" from the API
+symptom: Every checkout request returns an error, but all the pods look healthy.
+break:
+  patches:
+    - target: {kind: Role, name: checkout}
+      patch:
+        rules:
+          - apiGroups: [""]
+            resources: [configmaps]
+            resourceNames: [shop-settings]
+            verbs: [get]
+broken_when:
+  request_fails: true
+expected:
+  category: rbac
+  resource: {kind: Role, name: checkout}

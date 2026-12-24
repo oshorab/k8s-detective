@@ -43,9 +43,22 @@ class Evidence(_Strict):
     finding: str = Field(description="What it showed, quoting the decisive values")
 
 
+class Patch(_Strict):
+    target: Resource
+    yaml: str = Field(
+        description="A strategic merge patch in YAML with only the fields that change. "
+        "No apiVersion, kind or metadata, and no comments."
+    )
+
+
 class ProposedFix(_Strict):
     summary: str
-    change: str = Field(description="The exact YAML patch or setting to change")
+    patch: Patch | None = Field(
+        description="The fix as one patch to one existing resource, or null if that is not possible"
+    )
+    manual_steps: str | None = Field(
+        description="What a person should do instead, when patch is null. Otherwise null."
+    )
 
 
 class Diagnosis(_Strict):

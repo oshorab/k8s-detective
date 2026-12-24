@@ -12,7 +12,9 @@ ALL = scenarios.load_all()
 @pytest.mark.parametrize("scenario", ALL.values(), ids=ALL.keys())
 def test_scenario_files_are_consistent(scenario):
     assert (SCENARIOS_DIR / f"{scenario.name}.yaml").exists()
-    scenarios.healthy_manifest(scenario.break_.target, scenario.namespace)
+    assert scenario.break_.patches or scenario.break_.create
+    for step in scenario.break_.patches:
+        scenarios.healthy_manifest(step.target)
     assert scenario.expected.category != "unknown"
     # The symptom must not name the answer.
     assert str(scenario.expected.category).split("_")[0] not in scenario.symptom.lower()
@@ -49,10 +51,9 @@ def test_grading(make_diagnosis, name, category, kind, resource, namespace, pass
 @pytest.mark.parametrize("scenario", ALL.values(), ids=ALL.keys())
 def test_break_is_visible_and_reset_restores_health(cluster, scenario):
     scenarios.reset()
-    assert scenarios.is_serving("checkout")
     try:
         scenarios.apply_break(scenario)
-        assert not scenarios.is_serving("checkout")
+        assert scenarios.request_succeeds() is not scenario.broken_when.request_fails
     finally:
         scenarios.reset()
-    assert scenarios.is_serving("checkout")
+    assert scenarios.request_succeeds()

@@ -34,3 +34,6 @@ markers = [
     "cluster: reads from the local kind cluster; skipped when it is not set up",
     "breaks_cluster: breaks and resets the sample app; run with -m breaks_cluster",
 ]
+
+[tool.ruff]
+line-length = 100

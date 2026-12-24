@@ -1,0 +1,37 @@
+name: cluster-dns
+title: Service names don't resolve
+symptom: Checkout requests from the storefront started failing. Nobody deployed the shop today.
+break:
+  patches:
+    - target: {kind: ConfigMap, name: coredns, namespace: kube-system}
+      patch:
+        data:
+          Corefile: |
+            .:53 {
+                errors
+                health {
+                   lameduck 5s
+                }
+                ready
+                kubernetes cluster.locl in-addr.arpa ip6.arpa {
+                   pods insecure
+                   fallthrough in-addr.arpa ip6.arpa
+                   ttl 30
+                }
+                prometheus :9153
+                forward . /etc/resolv.conf {
+                   max_concurrent 1000
+                }
+                cache 30 {
+                   disable success cluster.local
+                   disable denial cluster.local
+                }
+                loop
+                reload
+                loadbalance
+            }
+broken_when:
+  request_fails: true
+expected:
+  category: dns
+  resource: {kind: ConfigMap, name: coredns, namespace: kube-system}

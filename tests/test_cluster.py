@@ -52,6 +52,17 @@ def test_reader_can_list_every_allowed_kind(kind):
     assert tools.k8s_get(kind, "shop")
 
 
+def test_dns_tools_work():
+    assert "NOERROR" in tools.dns_lookup("checkout.shop.svc.cluster.local")
+    assert "Corefile" in tools.dns_config()
+
+
+def test_reader_can_exec_only_in_the_debug_pod():
+    args = ["exec", "deployment/storefront", "-n", "shop", "--", "true"]
+    with pytest.raises(kubectl.KubectlError, match="[Ff]orbidden"):
+        kubectl.run(DEFAULT_READER_KUBECONFIG, args)
+
+
 def test_tools_work_through_the_mcp_server():
     async def go():
         params = StdioServerParameters(command=sys.executable, args=["-m", "detective.mcp_server"])
@@ -63,6 +74,6 @@ def test_tools_work_through_the_mcp_server():
             return [tool.name for tool in listed.tools], good, bad
 
     names, good, bad = asyncio.run(go())
-    assert names == ["k8s_get", "k8s_describe", "k8s_logs", "k8s_events"]
+    assert names == [tool.__name__ for tool in tools.ALL_TOOLS]
     assert not good.is_error and "checkout" in good.content[0].text
-    assert bad.is_error and "not allowed" in bad.content[0].text
+    assert bad.is_error

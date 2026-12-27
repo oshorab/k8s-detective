@@ -1,8 +1,8 @@
 """Load failure scenarios, break and reset the sample app, and grade answers.
 
 This is the only code that writes to the cluster without asking. It uses the
-admin kubeconfig that setup-cluster.sh creates for the local kind cluster, and
-nothing else.
+admin kubeconfig that the setup scripts create for the chosen test cluster (see
+DETECTIVE_TARGET), and nothing else.
 """
 
 from __future__ import annotations
@@ -12,13 +12,13 @@ import re
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from detective import kubectl
-from detective.config import ADMIN_KUBECONFIG, HEALTHY_MANIFESTS, SCENARIOS_DIR
+from detective.config import ADMIN_KUBECONFIG, HEALTHY_MANIFESTS, SCENARIOS_DIR, TARGET
 from detective.report import Category, Diagnosis, Resource
 
 APP_NAMESPACE = "shop"
@@ -73,6 +73,7 @@ class Scenario(_Strict):
     name: str
     title: str
     symptom: str
+    targets: list[Literal["local", "eks"]] = ["local", "eks"]
     break_: Break = Field(alias="break")
     broken_when: BrokenWhen
     expected: Expected
@@ -93,7 +94,7 @@ def load(path: Path) -> Scenario:
 
 def load_all(directory: Path = SCENARIOS_DIR) -> dict[str, Scenario]:
     scenarios = [load(path) for path in sorted(directory.glob("*.yaml"))]
-    return {scenario.name: scenario for scenario in scenarios}
+    return {scenario.name: scenario for scenario in scenarios if TARGET in scenario.targets}
 
 
 def healthy_manifest(target: ResourceRef) -> dict[str, Any]:
@@ -141,9 +142,16 @@ def request_succeeds() -> bool:
     args = ["exec", "deployment/storefront", "--namespace", APP_NAMESPACE, "--"]
     try:
         _admin([*args, "python", "-c", code])
+    except kubectl.SignInError:
+        raise  # This says nothing about the app.
     except kubectl.KubectlError:
         return False
     return True
+
+
+def _requests_all(succeed: bool, count: int) -> bool:
+    """Checkout has two pods, and a change can reach one before the other."""
+    return all(request_succeeds() is succeed for _ in range(count))
 
 
 def reset() -> None:
@@ -152,8 +160,7 @@ def reset() -> None:
         output = _admin(["apply", "-f", str(path)])
         if "configmap/coredns configured" in output:
             _restart_dns()
-    # Fresh pods, so old logs give nothing away.
-    _admin(["delete", "pods", "--all", "--namespace", APP_NAMESPACE], timeout=60)
+    # Before the pods restart, or new ones start under an old policy or quota.
     extras = [doc for scenario in load_all().values() for doc in scenario.break_.create]
     if extras:
         _admin(
@@ -161,8 +168,10 @@ def reset() -> None:
             stdin=yaml.safe_dump_all(extras),
             timeout=60,
         )
+    # Fresh pods, so old logs give nothing away.
+    _admin(["delete", "pods", "--all", "--namespace", APP_NAMESPACE], timeout=60)
     _rollout(APP_NAMESPACE)
-    _wait_for(request_succeeds, 60, "the sample app did not become healthy")
+    _wait_for(lambda: _requests_all(True, 5), 90, "the sample app did not become healthy")
     _admin(["delete", "events", "--all", "--namespace", APP_NAMESPACE])
 
 
@@ -193,7 +202,7 @@ def apply_break(scenario: Scenario) -> None:
     if (check := scenario.broken_when.cluster) is not None:
         _wait_for(lambda: _is_visible(check), 90, message)
     if scenario.broken_when.request_fails:
-        _wait_for(lambda: not request_succeeds(), 60, message)
+        _wait_for(lambda: _requests_all(False, 3), 60, message)
 
 
 def _same_resource(expected: ResourceRef, actual: Resource) -> bool:

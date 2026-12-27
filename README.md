@@ -144,11 +144,38 @@ uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 4 
 ./scripts/delete-cluster.sh        # remove the cluster
 ```
 
+**On AWS.** This costs money for every hour the cluster exists: roughly $0.30 at
+the default size. You need the AWS CLI and Terraform, and `aws login`.
+
+```bash
+./scripts/aws-up.sh                                  # create it and install the app
+DETECTIVE_TARGET=eks uv run detective scenario list  # any command can target it
+./scripts/aws-down.sh                                # delete it, every time you finish
+```
+
+The region is `us-east-2`; change it with `TF_VAR_region`.
+
 A scenario is one YAML file in `scenarios/`: the change that breaks the app, the
 symptom the agent is told, and the expected answer.
 
 ## Next
 
-AWS: an EKS cluster and failures whose cause is in IAM, Route 53, load balancer
-or security group settings. AWS fixes will be written out for a person to apply,
-never applied by the agent.
+**In progress: AWS.** An EKS cluster and failures whose cause is in IAM, Route
+53, load balancer or security group settings. AWS fixes will be written out for a
+person to apply, never applied by the agent.
+
+- [x] Terraform for a small cluster and a read-only IAM role (`infra/eks`)
+- [x] Read-only AWS tools. They always use the read-only role, and appear only
+      when the target is an EKS cluster.
+- [x] The sample app running on EKS
+- [ ] Eval results for the existing failures on EKS
+- [ ] Seven AWS failures, with eval results
+
+**To do: harder failures.** About five scenarios, with grading that accepts more
+than one cause or none:
+
+- [ ] Two independent faults at once, where fixing one doesn't restore the app
+- [ ] A misleading symptom: one service shows the errors, another causes them
+- [ ] A red herring: something unrelated is failing more loudly than the real cause
+- [ ] Nothing is wrong: the right answer is "no fault found"
+- [ ] Publish the results, whatever they are

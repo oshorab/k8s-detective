@@ -23,10 +23,9 @@ from claude_agent_sdk import (
 )
 from pydantic import ValidationError
 
-from detective.config import Limits, reader_kubeconfig
-from detective.mcp_server import SERVER_NAME
+from detective.config import Limits, aws_config_path, reader_kubeconfig
+from detective.mcp_server import SERVER_NAME, available_tools
 from detective.report import Diagnosis
-from detective.tools import ALL_TOOLS
 
 TOOL_PREFIX = f"mcp__{SERVER_NAME}__"
 
@@ -81,13 +80,16 @@ def build_options(model: str, limits: Limits, cwd: str | Path) -> ClaudeAgentOpt
         system_prompt=SYSTEM_PROMPT,
         # No built-in tools (shell, files, web). Only the read-only MCP tools exist.
         tools=[],
-        allowed_tools=[TOOL_PREFIX + tool.__name__ for tool in ALL_TOOLS],
+        allowed_tools=[TOOL_PREFIX + tool.__name__ for tool in available_tools()],
         permission_mode="dontAsk",
         mcp_servers={
             SERVER_NAME: {
                 "command": sys.executable,
                 "args": ["-m", "detective.mcp_server"],
-                "env": {"DETECTIVE_KUBECONFIG": str(reader_kubeconfig())},
+                "env": {
+                    "DETECTIVE_KUBECONFIG": str(reader_kubeconfig()),
+                    "DETECTIVE_AWS_CONFIG": str(aws_config_path() or ""),
+                },
             }
         },
         # Ignore the user's own Claude Code settings, so runs are repeatable.

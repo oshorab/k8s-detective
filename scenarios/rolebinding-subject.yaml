@@ -1,0 +1,25 @@
+name: rolebinding-subject
+title: Role is granted to the wrong ServiceAccount
+symptom: >-
+  The storefront is broken. Every page returns a 502. The storefront team is
+  going through their latest release.
+break:
+  patches:
+    - target: {kind: RoleBinding, name: checkout}
+      patch:
+        subjects:
+          - kind: ServiceAccount
+            name: chekout
+            namespace: shop
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true true true$
+  logs:
+    selector: app=checkout
+    matches: is forbidden
+  request_fails: true
+expected:
+  category: rbac
+  resource: {kind: RoleBinding, name: checkout}

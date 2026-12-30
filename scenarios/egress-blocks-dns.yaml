@@ -1,0 +1,37 @@
+name: egress-blocks-dns
+title: Storefront can't look up names
+symptom: >-
+  The storefront can't look up the address of checkout, so orders fail. It looks
+  like the cluster's DNS is down.
+break:
+  create:
+    # Allows the call to checkout, but not the name lookup that comes first.
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: storefront-egress
+        namespace: shop
+      spec:
+        podSelector:
+          matchLabels:
+            app: storefront
+        policyTypes: [Egress]
+        egress:
+          - to:
+              - podSelector:
+                  matchLabels:
+                    app: checkout
+            ports:
+              - port: 8080
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true true true$
+  logs:
+    selector: app=storefront
+    matches: Try again|[Nn]ame resolution
+  request_fails: true
+expected:
+  category: network_policy
+  resource: {kind: NetworkPolicy, name: storefront-egress}

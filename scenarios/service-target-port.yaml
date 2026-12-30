@@ -1,0 +1,25 @@
+name: service-target-port
+title: Service forwards to a port nothing listens on
+symptom: >-
+  Checkout seems to have crashed. The storefront gets "connection refused"
+  whenever it calls it.
+break:
+  patches:
+    - target: {kind: Service, name: checkout}
+      patch:
+        spec:
+          ports:
+            - port: 80
+              targetPort: 80
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true true true$
+  logs:
+    selector: app=storefront
+    matches: refused
+  request_fails: true
+expected:
+  category: service_port
+  resource: {kind: Service, name: checkout}

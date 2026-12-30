@@ -12,10 +12,12 @@ class Category(StrEnum):
     """Fixed list of root causes, so a diagnosis can be graded by exact match."""
 
     env_config = "env_config"
+    config_key = "config_key"
     image_reference = "image_reference"
     memory_limit = "memory_limit"
     probe_misconfigured = "probe_misconfigured"
     selector_mismatch = "selector_mismatch"
+    service_port = "service_port"
     network_policy = "network_policy"
     dns = "dns"
     storage_class = "storage_class"

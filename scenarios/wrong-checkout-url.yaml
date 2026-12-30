@@ -1,0 +1,30 @@
+name: wrong-checkout-url
+title: Storefront calls the wrong port
+symptom: >-
+  The checkout service is down. No order has gone through for ten minutes.
+  Find out what is wrong with checkout.
+break:
+  patches:
+    - target: {kind: Deployment, name: storefront}
+      patch:
+        spec:
+          template:
+            spec:
+              containers:
+                - name: storefront
+                  env:
+                    - name: CHECKOUT_URL
+                      # The Service listens on 80 and the pods on 8080.
+                      value: http://checkout.shop.svc.cluster.local:8081/
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true true true$
+  logs:
+    selector: app=storefront
+    matches: refused|timed out
+  request_fails: true
+expected:
+  category: env_config
+  resource: {kind: Deployment, name: storefront}

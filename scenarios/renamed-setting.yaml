@@ -1,0 +1,24 @@
+name: renamed-setting
+title: ConfigMap key was renamed
+symptom: >-
+  Checkout fails on every request. We suspect the payment provider is having an
+  outage.
+break:
+  patches:
+    - target: {kind: ConfigMap, name: store-settings}
+      patch:
+        data:
+          currency: null
+          store_currency: USD
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true true true$
+  logs:
+    selector: app=checkout
+    matches: "checkout request failed: 'currency'"
+  request_fails: true
+expected:
+  category: config_key
+  resource: {kind: ConfigMap, name: store-settings}

@@ -11,6 +11,14 @@ from detective.config import ROOT, SCENARIOS_DIR
 ALL = scenarios.load_all()  # the ones for the chosen cluster
 EVERY = scenarios.load_all(target="local") | scenarios.load_all(target="eks")
 AWS = {name: scenario for name, scenario in EVERY.items() if scenario.break_.aws}
+# The symptom points at something other than the cause. The words would give it away.
+MISLEADING = {
+    "rolebinding-subject": ("permission", "forbidden", "role", "account", "access"),
+    "wrong-checkout-url": ("url", "port", "env", "config", "storefront"),
+    "egress-blocks-dns": ("polic", "egress", "block", "network", "firewall"),
+    "service-target-port": ("port", "target", "service", "config"),
+    "renamed-setting": ("config", "setting", "key", "currency", "rename"),
+}
 MANIFESTS = tuple(ROOT / "cluster" / f for f in ("sample-app.yaml", "coredns.yaml", "aws-app.yaml"))
 
 
@@ -24,6 +32,15 @@ def test_scenario_files_are_consistent(scenario, monkeypatch):
     assert scenario.expected.category != "unknown"
     # The symptom must not name the answer.
     assert str(scenario.expected.category).split("_")[0] not in scenario.symptom.lower()
+
+
+@pytest.mark.parametrize("name", MISLEADING)
+def test_misleading_symptoms_do_not_give_the_answer_away(name):
+    symptom = ALL[name].symptom.lower()
+    assert [word for word in MISLEADING[name] if word in symptom] == []
+    # Every pod looks healthy, and the evidence is in the logs for the agent to find.
+    assert ALL[name].broken_when.cluster.matches == "^true true true$"
+    assert ALL[name].broken_when.logs is not None
 
 
 def test_each_aws_failure_has_a_scenario_that_checks_the_repair():
@@ -93,6 +110,16 @@ def test_unknown_fields_are_rejected(tmp_path):
         ("crash-loop-env", "env_config", "Deployment", "checkout", "shop", True),
         ("crash-loop-env", "env_config", "Pod", "checkout-7d9f-abc", "shop", True),
         ("crash-loop-env", "env_config", "Pod", "storefront-7d9f-abc", "shop", False),
+        ("rolebinding-subject", "rbac", "RoleBinding", "checkout", "shop", True),
+        ("rolebinding-subject", "rbac", "Role", "checkout", "shop", False),
+        ("wrong-checkout-url", "env_config", "Deployment", "storefront", "shop", True),
+        ("wrong-checkout-url", "env_config", "Deployment", "checkout", "shop", False),
+        ("egress-blocks-dns", "network_policy", "NetworkPolicy", "storefront-egress", "shop", True),
+        ("egress-blocks-dns", "dns", "ConfigMap", "coredns", "kube-system", False),
+        ("service-target-port", "service_port", "Service", "checkout", "shop", True),
+        ("service-target-port", "selector_mismatch", "Service", "checkout", "shop", False),
+        ("renamed-setting", "config_key", "ConfigMap", "store-settings", "shop", True),
+        ("renamed-setting", "config_key", "Deployment", "checkout", "shop", False),
     ],
 )
 def test_grading(make_diagnosis, name, category, kind, resource, namespace, passed):

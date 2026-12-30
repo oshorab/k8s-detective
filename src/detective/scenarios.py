@@ -315,6 +315,9 @@ def _deployer_accepted() -> bool:
 
 
 def _all_true(checks: Checks) -> bool:
+    # First, because the failed requests are what puts errors in the app's logs.
+    if checks.request_fails and not _requests_all(False, 3):
+        return False
     if checks.cluster is not None and not _is_visible(checks.cluster):
         return False
     if checks.logs is not None and not _in_logs(checks.logs):
@@ -323,9 +326,7 @@ def _all_true(checks: Checks) -> bool:
         aws.matches, getattr(aws_tools, aws.tool)(aws.argument)
     ):
         return False
-    if checks.deployer is not None and _deployer_accepted() != (checks.deployer == "accepted"):
-        return False
-    return not checks.request_fails or _requests_all(False, 3)
+    return checks.deployer is None or _deployer_accepted() == (checks.deployer == "accepted")
 
 
 def wait_until(checks: Checks, message: str) -> None:

@@ -6,10 +6,11 @@ reports the root cause, the evidence, and a proposed fix. Nothing changes until
 a person approves it.
 
 **Latest eval:** 30 of 30 runs correct across 10 seeded failures, averaging 10 turns,
-14 seconds and about $0.04 per run. These are small, single-cause failures;
-see [what this does and doesn't show](#what-this-does-and-doesnt-show). On AWS it
-also diagnosed 7 of 7 failures caused by IAM, networking or cluster access, in one
-run each.
+14 seconds and about $0.04 per run. On five harder failures, where the symptom
+points away from the cause, it got 14 of 15. On AWS it diagnosed 7 of 7 failures
+caused by IAM, networking or cluster access, in one run each. All of them are
+small, single-cause failures; see
+[what this does and doesn't show](#what-this-does-and-doesnt-show).
 
 ![A real run: the agent finds the cause of a failure](docs/demo.svg)
 
@@ -57,12 +58,32 @@ Costs are estimates. Raw data: [`results/local-sonnet-5-6.json`](results/local-s
 | **Total** | **30/30** | 10.1 | 14s | $0.037 |
 
 Each scenario breaks a healthy app, tells the agent only the symptom, and checks
-two things: the root-cause category, from a fixed list of 15, and the exact
-resource at fault. Both must match. Reproduce it with:
+two things: the root-cause category, from a fixed list, and the exact resource at
+fault. Both must match. The list had 15 categories for the runs above and on EKS.
+It has 17 now, for the runs below. Reproduce it with:
 
 ```bash
 uv run detective eval --trials 3
 ```
+
+**Misleading symptoms**, 2026-12-30 (UTC), same model, 3 runs each on a local cluster.
+Every pod is ready, and the report blames the wrong thing. Raw data:
+[`results/local-harder-sonnet-5-6.json`](results/local-harder-sonnet-5-6.json).
+
+| Scenario | The report blames | Actual cause | Correct | Avg turns | Avg time | Avg cost |
+|---|---|---|---|---|---|---|
+| rolebinding-subject | The storefront's release | RoleBinding names the wrong ServiceAccount | 3/3 | 15.7 | 18s | $0.053 |
+| wrong-checkout-url | Checkout | Storefront calls the wrong port | 3/3 | 15.0 | 19s | $0.050 |
+| egress-blocks-dns | Cluster DNS | NetworkPolicy blocks the storefront's lookups | 3/3 | 14.3 | 17s | $0.054 |
+| service-target-port | A checkout crash | Service forwards to a port nothing listens on | 3/3 | 9.7 | 12s | $0.033 |
+| renamed-setting | The payment provider | ConfigMap key was renamed | 2/3 | 17.3 | 24s | $0.061 |
+| **Total** | | | **14/15** | 14.4 | 18s | $0.050 |
+
+The miss was an "unknown" with low confidence, not a confident wrong answer. The
+agent can't read ConfigMaps, by design, so it has to infer this cause from an
+error that says only `'currency'` and from the Role that lets checkout read
+`store-settings`. The failed run never looked at the Role. The two correct runs
+did, and both said the answer was inferred.
 
 **On EKS**, 2026-12-26, same model: 9 of 9 correct, averaging 10.2 turns, 18
 seconds and $0.042 per run. That is one run per scenario, not three, and these are
@@ -89,19 +110,20 @@ setting and checks that the symptom goes away.
 
 ### What this does and doesn't show
 
-- A perfect score means this set is too easy to show the agent's limits. Harder,
-  multi-step failures are next.
+- The perfect scores mean those sets are too easy to show the agent's limits. The
+  misleading symptoms took more turns and cost more, but only one run was wrong.
 - The AWS results are one run each, so they are a first look, not a success rate.
 - The failures are seeded and have one cause each. Real incidents are messier.
 - The app is small, so there are few places for a fault to hide.
-- The agent sees the category list, which narrows the answer. It isn't told
-  which failures are being tested. For AWS answers, it is also told the four kinds
+- The agent sees the category list, which narrows the answer. `service_port` and
+  `config_key` were added for the harder failures, so they may have helped there.
+  It isn't told which failures are being tested. For AWS answers, it is also told the four kinds
   of resource it can name: a role, security group, subnet or access entry.
 - Kubernetes keeps the previous version's settings for a while after a bad
   rollout. The agent can use them, as a person would.
-- The grade covers the diagnosis, not the proposed fix. As a separate check, one
-  fix per scenario was tried on the live app: seven were patches, and all seven
-  restored it. The other three need a person.
+- The grade covers the diagnosis, not the proposed fix. As a separate check on the
+  first ten scenarios, one fix for each was tried on the live app: seven were
+  patches, and all seven restored it. The other three need a person.
 
 ## How it works
 
@@ -173,7 +195,7 @@ Run them with `uv run`. The default model is `claude-sonnet-5-6`; change it with
 
 ```bash
 uv run pytest                      # unit tests, plus read-only cluster checks
-uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 4 minutes)
+uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 6 minutes)
 ./scripts/delete-cluster.sh        # remove the cluster
 ```
 
@@ -206,11 +228,11 @@ balancer or security group settings.
 - [x] Seven AWS failures, with eval results (one run each)
 - [ ] Three runs of each on EKS
 
-**To do: harder failures.** About five scenarios, with grading that accepts more
-than one cause or none:
+**Harder failures.** The ones left need grading that accepts more than one cause,
+or none:
 
+- [x] Five misleading symptoms, with eval results (local only, three runs each)
 - [ ] Two independent faults at once, where fixing one doesn't restore the app
-- [ ] A misleading symptom: one service shows the errors, another causes them
 - [ ] A red herring: something unrelated is failing more loudly than the real cause
 - [ ] Nothing is wrong: the right answer is "no fault found"
-- [ ] Publish the results, whatever they are
+- [ ] Publish those results, whatever they are

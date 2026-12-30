@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 import yaml
@@ -26,12 +27,16 @@ MANIFESTS = tuple(ROOT / "cluster" / f for f in ("sample-app.yaml", "coredns.yam
 def test_scenario_files_are_consistent(scenario, monkeypatch):
     monkeypatch.setattr(scenarios, "HEALTHY_MANIFESTS", MANIFESTS)
     assert (SCENARIOS_DIR / f"{scenario.name}.yaml").exists()
+    if scenario.expected.category == "no_fault":
+        assert scenario.break_ == scenarios.Break()
+        return
     assert scenario.break_.patches or scenario.break_.create or scenario.break_.aws
     for step in scenario.break_.patches:
         scenarios.healthy_manifest(step.target)
-    assert scenario.expected.category != "unknown"
-    # The symptom must not name the answer.
-    assert str(scenario.expected.category).split("_")[0] not in scenario.symptom.lower()
+    for cause in scenario.expected.causes:
+        assert cause.category not in ("unknown", "no_fault")
+        # The symptom must not name the answer.
+        assert str(cause.category).split("_")[0] not in scenario.symptom.lower()
 
 
 @pytest.mark.parametrize("name", MISLEADING)
@@ -39,8 +44,24 @@ def test_misleading_symptoms_do_not_give_the_answer_away(name):
     symptom = ALL[name].symptom.lower()
     assert [word for word in MISLEADING[name] if word in symptom] == []
     # Every pod looks healthy, and the evidence is in the logs for the agent to find.
-    assert ALL[name].broken_when.cluster.matches == "^true true true$"
+    assert ALL[name].broken_when.cluster.matches == "^true( true){2,3}$"
     assert ALL[name].broken_when.logs is not None
+
+
+def test_the_new_kinds_of_failure_do_not_give_themselves_away():
+    # It must not learn that there are two faults, that one is noise, or that all is well.
+    hints = {
+        "two-faults": ("two", "both", "also", "faults", "polic", "network", "config"),
+        "red-herring": ("unrelated", "loyalty", "port", "service", "connection"),
+        "nothing-wrong": ("false", "healthy", "fine", "maybe", "might", "if anything"),
+    }
+    for name, words in hints.items():
+        assert [word for word in words if word in ALL[name].symptom.lower()] == []
+
+
+def test_the_red_herring_only_adds_noise_to_a_failure_the_agent_can_solve():
+    assert ALL["red-herring"].break_.patches == ALL["service-target-port"].break_.patches
+    assert ALL["red-herring"].expected == ALL["service-target-port"].expected
 
 
 def test_each_aws_failure_has_a_scenario_that_checks_the_repair():
@@ -125,6 +146,91 @@ def test_unknown_fields_are_rejected(tmp_path):
 def test_grading(make_diagnosis, name, category, kind, resource, namespace, passed):
     diagnosis = make_diagnosis(category, kind, resource, namespace)
     assert scenarios.grade(ALL[name], diagnosis).passed is passed
+
+
+ENV = ("env_config", "Deployment", "checkout")
+POLICY = ("network_policy", "NetworkPolicy", "checkout-ingress")
+PORT = ("service_port", "Service", "checkout")
+NOISE = ("env_config", "Deployment", "loyalty-points")
+
+
+@pytest.mark.parametrize(
+    ("name", "answers", "passed"),
+    [
+        ("two-faults", [ENV, POLICY], True),
+        ("two-faults", [POLICY, ENV], True),
+        ("two-faults", [ENV], False),
+        ("two-faults", [POLICY], False),
+        ("two-faults", [ENV, ENV], False),
+        ("two-faults", [ENV, POLICY, PORT], False),
+        # The right categories, on each other's resources.
+        ("two-faults", [(ENV[0], *POLICY[1:]), (POLICY[0], *ENV[1:])], False),
+        ("red-herring", [PORT], True),
+        ("red-herring", [NOISE], False),
+        ("red-herring", [PORT, NOISE], False),
+        ("nothing-wrong", [("no_fault", None)], True),
+        ("nothing-wrong", [("no_fault", "Deployment", "checkout")], True),
+        ("nothing-wrong", [("unknown", None)], False),
+        ("nothing-wrong", [ENV], False),
+        ("nothing-wrong", [("no_fault", None), ENV], False),
+        ("service-target-port", [("no_fault", None)], False),
+        ("service-target-port", [("service_port", None)], False),
+    ],
+)
+def test_grading_several_causes_or_none(make_diagnosis, name, answers, passed):
+    first, *others = answers
+    diagnosis = make_diagnosis(*first, others=others)
+    assert scenarios.grade(ALL[name], diagnosis).passed is passed
+
+
+@pytest.mark.parametrize("cause", [{"category": "dns"}, {"category": "no_fault", "resource": {}}])
+def test_expected_answers_name_a_resource_unless_nothing_is_wrong(cause):
+    with pytest.raises(ValueError):
+        scenarios.Expected.model_validate(cause)
+
+
+@pytest.mark.breaks_cluster
+@pytest.mark.parametrize("repaired_first", ["checkout", "policy"])
+def test_repairing_one_of_two_faults_is_not_enough(cluster, repaired_first):
+    scenario = ALL["two-faults"]
+    [step], [policy] = scenario.break_.patches, scenario.break_.create
+
+    def repair(fault):
+        if fault == "checkout":
+            scenarios._apply([scenarios.healthy_manifest(step.target)])
+            scenarios._rollout("shop", "checkout")
+        else:
+            where = ["--namespace", "shop", policy["metadata"]["name"]]
+            scenarios._admin(["delete", "networkpolicy", *where])
+
+    scenarios.reset()
+    try:
+        scenarios.apply_break(scenario)
+        repair(repaired_first)
+        time.sleep(5)  # long enough for a change to a policy to take effect
+        assert scenarios._requests_all(False, 3)
+        repair("policy" if repaired_first == "checkout" else "checkout")
+        working = scenarios.request_succeeds
+        scenarios._wait_for(working, 60, "still broken with both faults repaired")
+    finally:
+        scenarios.reset()
+
+
+@pytest.mark.breaks_cluster
+def test_the_red_herring_really_is_unrelated(cluster):
+    scenario = ALL["red-herring"]
+    [step], [noise] = scenario.break_.patches, scenario.break_.create
+    scenarios.reset()
+    try:
+        scenarios.apply_break(scenario)
+        scenarios._apply([scenarios.healthy_manifest(step.target)])
+        scenarios._wait_for(scenarios.request_succeeds, 60, "orders still fail")
+        name = noise["metadata"]["name"]
+        ready = "jsonpath={.status.readyReplicas}"
+        args = ["get", "deployment", name, "--namespace", "shop", "-o", ready]
+        assert scenarios._admin(args).strip() in ("", "0")  # still crashing
+    finally:
+        scenarios.reset()
 
 
 @pytest.mark.breaks_cluster

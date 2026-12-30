@@ -27,6 +27,7 @@ class Category(StrEnum):
     subnet_tags = "subnet_tags"
     security_group = "security_group"
     cluster_access = "cluster_access"
+    no_fault = "no_fault"
     unknown = "unknown"
 
 
@@ -43,6 +44,12 @@ class Resource(_Strict):
         description="For something in AWS, its name or ID. For an access entry, the IAM role's name"
     )
     namespace: str = Field(description="Empty for something in AWS")
+
+
+class OtherCause(_Strict):
+    category: Category
+    resource: Resource
+    explanation: str = Field(description="What is wrong with it, and what would fix it")
 
 
 class Evidence(_Strict):
@@ -72,8 +79,13 @@ class ProposedFix(_Strict):
 class Diagnosis(_Strict):
     root_cause: str = Field(description="One or two sentences")
     category: Category
-    resource: Resource = Field(
-        description="The resource whose configuration is wrong, not one that shows the symptom"
+    resource: Resource | None = Field(
+        description="The resource whose configuration is wrong, not one that shows the symptom. "
+        "Null only when the category is no_fault"
+    )
+    other_causes: list[OtherCause] = Field(
+        description="Separate faults that also have to be fixed before the symptom goes away. "
+        "Usually empty. Leave out problems that don't contribute to the symptom."
     )
     evidence: list[Evidence] = Field(min_length=1)
     confidence: Literal["low", "medium", "high"]

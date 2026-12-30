@@ -15,7 +15,7 @@ broken_when:
   cluster:
     get: pods
     jsonpath: "{.items[*].status.containerStatuses[*].ready}"
-    matches: ^true true true$
+    matches: ^true( true){2,3}$ # three pods, or four on EKS
   logs:
     selector: app=checkout
     matches: is forbidden

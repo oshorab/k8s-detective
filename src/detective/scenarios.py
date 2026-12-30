@@ -11,11 +11,12 @@ import json
 import re
 import time
 from collections.abc import Callable
+from itertools import permutations
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from detective import aws_failures, aws_tools, kubectl
 from detective.config import (
@@ -116,9 +117,28 @@ class AwsResourceRef(_Strict):
         return self.names[0]
 
 
-class Expected(_Strict):
+class Cause(_Strict):
     category: Category
-    resource: ResourceRef | AwsResourceRef
+    resource: ResourceRef | AwsResourceRef | None = None
+
+    @model_validator(mode="after")
+    def _only_no_fault_has_no_resource(self) -> Cause:
+        if (self.resource is None) != (self.category == Category.no_fault):
+            raise ValueError("every category except no_fault needs a resource")
+        return self
+
+    def __str__(self) -> str:
+        if self.resource is None:
+            return str(self.category)
+        return f"{self.category} on {self.resource.kind}/{self.resource.name}"
+
+
+class Expected(Cause):
+    also: list[Cause] = []  # further faults that have to be found too
+
+    @property
+    def causes(self) -> list[Cause]:
+        return [self, *self.also]
 
 
 class Scenario(_Strict):
@@ -137,10 +157,11 @@ class Scenario(_Strict):
 class Grade(BaseModel):
     category_correct: bool
     resource_correct: bool
+    count_correct: bool  # no cause is missing, and none is made up
 
     @property
     def passed(self) -> bool:
-        return self.category_correct and self.resource_correct
+        return self.category_correct and self.resource_correct and self.count_correct
 
 
 def render(text: str) -> str:
@@ -256,7 +277,7 @@ def reset() -> None:
     extras = [doc for scenario in load_all().values() for doc in scenario.break_.create]
     if extras:
         _admin(
-            ["delete", "--ignore-not-found", "-f", "-"],
+            ["delete", "--ignore-not-found", "--cascade=foreground", "-f", "-"],
             stdin=yaml.safe_dump_all(extras),
             # Deleting an ingress waits for AWS to delete its load balancer.
             timeout=300 if TARGET == "eks" else 60,
@@ -381,7 +402,11 @@ def _same_aws_resource(expected: AwsResourceRef, actual: Resource) -> bool:
     return bool(given) and set(given) <= {name.lower() for name in expected.names}
 
 
-def _same_resource(expected: ResourceRef | AwsResourceRef, actual: Resource) -> bool:
+def _same_resource(expected: ResourceRef | AwsResourceRef | None, actual: Resource | None) -> bool:
+    if expected is None:
+        return True  # Nothing is wrong, so whatever it names doesn't matter.
+    if actual is None:
+        return False
     if isinstance(expected, AwsResourceRef):
         return _same_aws_resource(expected, actual)
     if actual.namespace != expected.namespace:
@@ -398,7 +423,18 @@ def _same_resource(expected: ResourceRef | AwsResourceRef, actual: Resource) -> 
 
 
 def grade(scenario: Scenario, diagnosis: Diagnosis) -> Grade:
-    return Grade(
-        category_correct=diagnosis.category == scenario.expected.category,
-        resource_correct=_same_resource(scenario.expected.resource, diagnosis.resource),
-    )
+    """Compare every cause, in any order, and keep the best way to pair them up."""
+    expected = scenario.expected.causes
+    found = [diagnosis, *diagnosis.other_causes]
+    size = min(len(expected), len(found))
+    grades = [
+        Grade(
+            category_correct=all(a.category == b.category for a, b in pairs),
+            resource_correct=all(_same_resource(a.resource, b.resource) for a, b in pairs),
+            count_correct=len(expected) == len(found),
+        )
+        for some_expected in permutations(expected, size)
+        for some_found in permutations(found, size)
+        for pairs in [list(zip(some_expected, some_found, strict=True))]
+    ]
+    return max(grades, key=lambda g: (g.passed, g.category_correct + g.resource_correct))

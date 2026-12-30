@@ -121,9 +121,9 @@ setting and checks that the symptom goes away.
   of resource it can name: a role, security group, subnet or access entry.
 - Kubernetes keeps the previous version's settings for a while after a bad
   rollout. The agent can use them, as a person would.
-- The grade covers the diagnosis, not the proposed fix. As a separate check, one
-  fix per scenario was tried on the live app: seven were patches, and all seven
-  restored it. The other three need a person.
+- The grade covers the diagnosis, not the proposed fix. As a separate check on the
+  first ten scenarios, one fix for each was tried on the live app: seven were
+  patches, and all seven restored it. The other three need a person.
 
 ## How it works
 

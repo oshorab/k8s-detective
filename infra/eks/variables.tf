@@ -28,3 +28,16 @@ variable "api_allowed_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+variable "failure" {
+  description = "Break one AWS setting for a scenario. Empty means healthy. Set by the scenario runner."
+  type        = string
+  default     = ""
+  validation {
+    condition = contains(
+      ["", "external-dns", "irsa-trust", "subnet-tags", "security-group", "ecr-pull", "ebs-csi", "access-entry"],
+      var.failure
+    )
+    error_message = "Unknown failure name."
+  }
+}

@@ -1,0 +1,18 @@
+name: missing-access-entry
+title: kubectl returns Unauthorized
+symptom: >-
+  The deploy pipeline can't deploy to the shop namespace. It signs in to AWS as
+  the role k8s-detective-deployer, and kubectl says "You must be logged in to the
+  server (Unauthorized)". Other people's kubectl works.
+targets: [eks]
+break:
+  aws: access-entry
+broken_when:
+  deployer: rejected
+  timeout: 180
+repaired_when:
+  deployer: accepted
+  timeout: 180
+expected:
+  category: cluster_access
+  resource: {aws_kind: EKSAccessEntry, names: [k8s-detective-deployer]}

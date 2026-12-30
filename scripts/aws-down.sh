@@ -25,12 +25,16 @@ if [ -f "$ADMIN" ] && kubectl --kubeconfig "$ADMIN" --request-timeout=15s get no
   # A volume in use can't be deleted, so stop the sample app first.
   kubectl --kubeconfig "$ADMIN" delete namespace shop --ignore-not-found --timeout=300s
   kubectl --kubeconfig "$ADMIN" delete pvc --all --all-namespaces --timeout=300s
+  # The disks themselves are deleted a little later, while the cluster still exists.
+  if [ -n "$(kubectl --kubeconfig "$ADMIN" get pv --output name)" ]; then
+    kubectl --kubeconfig "$ADMIN" wait --for=delete pv --all --timeout=180s
+  fi
 else
   echo "warning: can't reach the cluster, so check the list at the end carefully" >&2
 fi
 
 terraform -chdir=infra/eks destroy
-rm -f .detective/eks/*.kubeconfig .detective/eks/aws.json
+rm -f .detective/eks/*.kubeconfig .detective/eks/aws.json .detective/eks/scenario.json .detective/eks/aws-failure
 
 echo
 echo "==> Still in $region (includes anything of yours unrelated to this project)"

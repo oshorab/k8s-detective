@@ -1,0 +1,46 @@
+name: ebs-csi-permission
+title: PVC stuck in Pending on AWS
+symptom: The new version of the receipts service is stuck. Its pod never starts.
+targets: [eks]
+break:
+  aws: ebs-csi
+  create:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: receipts-spool
+        namespace: shop
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: gp3
+        resources:
+          requests:
+            storage: 1Gi
+  patches:
+    - target: {kind: Deployment, name: receipts}
+      patch:
+        spec:
+          template:
+            spec:
+              containers:
+                - name: receipts
+                  volumeMounts:
+                    - {name: spool, mountPath: /spool}
+              volumes:
+                - name: spool
+                  persistentVolumeClaim: {claimName: receipts-spool}
+broken_when:
+  cluster:
+    get: events
+    jsonpath: "{.items[*].message}"
+    matches: UnauthorizedOperation|not authorized to perform
+  timeout: 180
+repaired_when:
+  cluster:
+    get: persistentvolumeclaims
+    jsonpath: "{.items[*].status.phase}"
+    matches: Bound
+  timeout: 300
+expected:
+  category: iam_permission
+  resource: {aws_kind: IAMRole, names: [k8s-detective-ebs-csi]}

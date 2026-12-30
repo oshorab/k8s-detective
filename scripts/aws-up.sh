@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 ADMIN="$PWD/.detective/eks/admin.kubeconfig"
 
 die() { echo "error: $*" >&2; exit 1; }
-for tool in aws terraform kubectl; do
+for tool in aws terraform kubectl docker uv; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 account=$(aws sts get-caller-identity --query Account --output text) \
@@ -35,6 +35,10 @@ cat > .detective/eks/aws.json <<JSON
   "reader_role_arn": "$(terraform -chdir=infra/eks output -raw reader_role_arn)"
 }
 JSON
+terraform -chdir=infra/eks output -json scenario_values > .detective/eks/scenario.json
+aws eks update-kubeconfig --name "$name" --region "$region" --kubeconfig .detective/eks/deployer.kubeconfig \
+  --role-arn "$(terraform -chdir=infra/eks output -json scenario_values | uv run python -c 'import json, sys; print(json.load(sys.stdin)["deployer_role_arn"])')" >/dev/null
+rm -f .detective/eks/aws-failure # the apply above put every AWS setting right
 kubectl --kubeconfig "$ADMIN" wait --for=condition=Ready nodes --all --timeout=180s
 
 ./scripts/aws-app.sh

@@ -1,0 +1,47 @@
+name: external-dns-permission
+title: DNS records never appear
+symptom: >-
+  store.shop.internal doesn't resolve. The store's new ingress has an address,
+  but its DNS record never appeared.
+targets: [eks]
+break:
+  aws: external-dns
+  create:
+    - apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: storefront
+        namespace: shop
+        annotations:
+          alb.ingress.kubernetes.io/scheme: internet-facing
+          alb.ingress.kubernetes.io/target-type: ip
+          alb.ingress.kubernetes.io/healthcheck-path: /healthz
+          alb.ingress.kubernetes.io/security-groups: ${web_security_group}
+      spec:
+        ingressClassName: alb
+        rules:
+          - host: store.shop.internal
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: storefront
+                      port: {number: 80}
+broken_when:
+  cluster:
+    get: ingress
+    jsonpath: "{.items[*].status.loadBalancer.ingress[*].hostname}"
+    matches: elb.amazonaws.com
+  logs:
+    namespace: external-dns
+    selector: app.kubernetes.io/name=external-dns
+    matches: ChangeResourceRecordSets.*AccessDenied|AccessDenied.*ChangeResourceRecordSets
+  timeout: 240
+repaired_when:
+  aws: {tool: aws_route53, argument: shop.internal, matches: store.shop.internal}
+  timeout: 240
+expected:
+  category: iam_permission
+  resource: {aws_kind: IAMRole, names: [k8s-detective-external-dns]}

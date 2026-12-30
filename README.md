@@ -7,7 +7,9 @@ a person approves it.
 
 **Latest eval:** 30 of 30 runs correct across 10 seeded failures, averaging 10 turns,
 14 seconds and about $0.04 per run. These are small, single-cause failures;
-see [what this does and doesn't show](#what-this-does-and-doesnt-show).
+see [what this does and doesn't show](#what-this-does-and-doesnt-show). On AWS it
+also diagnosed 7 of 7 failures caused by IAM, networking or cluster access, in one
+run each.
 
 ![A real run: the agent finds the cause of a failure](docs/demo.svg)
 
@@ -62,14 +64,39 @@ resource at fault. Both must match. Reproduce it with:
 uv run detective eval --trials 3
 ```
 
+**On EKS**, 2026-12-26, same model: 9 of 9 correct, averaging 10.2 turns, 18
+seconds and $0.042 per run. That is one run per scenario, not three, and these are
+the same Kubernetes failures as above without `cluster-dns`, which only runs
+locally. None has its cause in AWS. Raw data:
+[`results/eks-sonnet-5-6.json`](results/eks-sonnet-5-6.json).
+
+**Failures caused by AWS settings**, 2026-12-27, same model, one run each on EKS.
+Raw data: [`results/eks-aws-sonnet-5-6.json`](results/eks-aws-sonnet-5-6.json).
+
+| Scenario | What was broken | Correct | Turns | Time | Cost |
+|---|---|---|---|---|---|
+| external-dns-permission | ExternalDNS role can't change Route 53 records | 1/1 | 12 | 20s | $0.058 |
+| irsa-trust-policy | Role's trust policy names the wrong service account | 1/1 | 10 | 19s | $0.042 |
+| subnet-tags | Subnets lack the load balancer tag | 1/1 | 8 | 15s | $0.029 |
+| security-group-blocked | No rule lets the load balancer reach pods | 1/1 | 9 | 15s | $0.034 |
+| ecr-pull-denied | Node role can't pull from ECR | 1/1 | 10 | 18s | $0.052 |
+| ebs-csi-permission | Disk driver's role has no permissions | 1/1 | 9 | 17s | $0.054 |
+| missing-access-entry | Deploy role has no EKS access entry | 1/1 | 6 | 16s | $0.026 |
+| **Total** | | **7/7** | 9.1 | 17s | $0.042 |
+
+A test breaks each setting, waits for the symptom, then puts back only that
+setting and checks that the symptom goes away.
+
 ### What this does and doesn't show
 
 - A perfect score means this set is too easy to show the agent's limits. Harder,
   multi-step failures are next.
+- The AWS results are one run each, so they are a first look, not a success rate.
 - The failures are seeded and have one cause each. Real incidents are messier.
 - The app is small, so there are few places for a fault to hide.
 - The agent sees the category list, which narrows the answer. It isn't told
-  which failures are being tested.
+  which failures are being tested. For AWS answers, it is also told the four kinds
+  of resource it can name: a role, security group, subnet or access entry.
 - Kubernetes keeps the previous version's settings for a while after a bad
   rollout. The agent can use them, as a person would.
 - The grade covers the diagnosis, not the proposed fix. As a separate check, one
@@ -114,6 +141,12 @@ someone to type `y` at a terminal. The agent has no tool that can reach it.
 - Changes to access control or cluster DNS are always left to a person. An agent
   that can edit its own permissions isn't read-only.
 
+**AWS is read-only too.** The AWS tools make a fixed list of calls through an IAM
+role that allows exactly those calls. The agent writes out an AWS fix, and a
+person applies it. The scenario runner does change AWS to seed failures. It uses
+your own sign-in, and stops if Terraform plans to touch anything but the settings
+the scenarios break.
+
 **Every run is capped and logged.** Turns and spend are limited, and each tool
 call and its output is saved under `runs/`.
 
@@ -145,7 +178,8 @@ uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 4 
 ```
 
 **On AWS.** This costs money for every hour the cluster exists: roughly $0.30 at
-the default size. You need the AWS CLI and Terraform, and `aws login`.
+the default size, plus a little for the load balancer some scenarios create. You
+need Docker, the AWS CLI and Terraform, and `aws login`.
 
 ```bash
 ./scripts/aws-up.sh                                  # create it and install the app
@@ -156,20 +190,21 @@ DETECTIVE_TARGET=eks uv run detective scenario list  # any command can target it
 The region is `us-east-2`; change it with `TF_VAR_region`.
 
 A scenario is one YAML file in `scenarios/`: the change that breaks the app, the
-symptom the agent is told, and the expected answer.
+symptom the agent is told, and the expected answer. The AWS ones also name a
+break in `infra/eks`, chosen by the Terraform variable `failure`.
 
 ## Next
 
-**In progress: AWS.** An EKS cluster and failures whose cause is in IAM, Route
-53, load balancer or security group settings. AWS fixes will be written out for a
-person to apply, never applied by the agent.
+**AWS.** An EKS cluster, and failures whose cause is in IAM, Route 53, load
+balancer or security group settings.
 
 - [x] Terraform for a small cluster and a read-only IAM role (`infra/eks`)
 - [x] Read-only AWS tools. They always use the read-only role, and appear only
       when the target is an EKS cluster.
 - [x] The sample app running on EKS
-- [ ] Eval results for the existing failures on EKS
-- [ ] Seven AWS failures, with eval results
+- [x] Eval results for the existing failures on EKS (one run each)
+- [x] Seven AWS failures, with eval results (one run each)
+- [ ] Three runs of each on EKS
 
 **To do: harder failures.** About five scenarios, with grading that accepts more
 than one cause or none:

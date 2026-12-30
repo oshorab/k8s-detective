@@ -33,9 +33,14 @@ class _Strict(BaseModel):
 
 
 class Resource(_Strict):
-    kind: str = Field(description="Singular kind, for example Service or Deployment")
-    name: str
-    namespace: str
+    kind: str = Field(
+        description="Singular kind, for example Service or Deployment. For something in AWS: "
+        "IAMRole, SecurityGroup, Subnet or EKSAccessEntry"
+    )
+    name: str = Field(
+        description="For something in AWS, its name or ID. For an access entry, the IAM role's name"
+    )
+    namespace: str = Field(description="Empty for something in AWS")
 
 
 class Evidence(_Strict):
@@ -57,7 +62,8 @@ class ProposedFix(_Strict):
         description="The fix as one patch to one existing resource, or null if that is not possible"
     )
     manual_steps: str | None = Field(
-        description="What a person should do instead, when patch is null. Otherwise null."
+        description="What a person should do instead, when patch is null. Otherwise null. AWS "
+        "changes are always made by a person: give the exact policy, setting or command."
     )
 
 

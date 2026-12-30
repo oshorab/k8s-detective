@@ -18,7 +18,10 @@ if TARGET not in ("local", "eks"):
 STATE_DIR = ROOT / ".detective" / ("eks" if TARGET == "eks" else "")
 
 # AWS manages the DNS config on EKS, so only the local cluster's is ours to reset.
-_MANIFESTS = {"local": ("sample-app.yaml", "coredns.yaml"), "eks": ("sample-app.yaml",)}
+_MANIFESTS = {
+    "local": ("sample-app.yaml", "coredns.yaml"),
+    "eks": ("sample-app.yaml", "aws-app.yaml"),
+}
 HEALTHY_MANIFESTS = tuple(ROOT / "cluster" / name for name in _MANIFESTS[TARGET])
 
 # Three credentials on purpose. The investigation tools only ever use the reader.
@@ -27,6 +30,10 @@ HEALTHY_MANIFESTS = tuple(ROOT / "cluster" / name for name in _MANIFESTS[TARGET]
 ADMIN_KUBECONFIG = STATE_DIR / "admin.kubeconfig"
 FIXER_KUBECONFIG = STATE_DIR / "fixer.kubeconfig"
 DEFAULT_READER_KUBECONFIG = STATE_DIR / "reader.kubeconfig"
+# EKS only: the deploy pipeline in the access-entry scenario.
+DEPLOYER_KUBECONFIG = STATE_DIR / "deployer.kubeconfig"
+# EKS only: the names and IDs that Terraform chose, for ${name} in YAML files.
+SCENARIO_VALUES = STATE_DIR / "scenario.json"
 
 DEFAULT_MODEL = "claude-sonnet-5-6"
 

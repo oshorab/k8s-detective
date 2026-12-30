@@ -8,6 +8,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.23" # first version that understands `aws login`
     }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 3.3"
+    }
   }
 }
 
@@ -48,10 +52,11 @@ resource "aws_subnet" "public" {
   cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
   availability_zone       = data.aws_availability_zones.available.names[count.index]
   map_public_ip_on_launch = true
-  tags = {
-    Name                     = "${var.name}-public-${count.index}"
-    "kubernetes.io/role/elb" = "1" # lets Kubernetes place load balancers here
-  }
+  tags = merge(
+    { Name = "${var.name}-public-${count.index}" },
+    # Lets Kubernetes place load balancers here.
+    var.failure == "subnet-tags" ? {} : { "kubernetes.io/role/elb" = "1" },
+  )
 }
 
 resource "aws_route_table" "public" {
@@ -129,11 +134,10 @@ resource "aws_iam_role" "node" {
 }
 
 resource "aws_iam_role_policy_attachment" "node" {
-  for_each = toset([
-    "AmazonEKSWorkerNodePolicy",
-    "AmazonEKS_CNI_Policy",
-    "AmazonEC2ContainerRegistryPullOnly",
-  ])
+  for_each = toset(concat(
+    ["AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy"],
+    var.failure == "ecr-pull" ? [] : ["AmazonEC2ContainerRegistryPullOnly"],
+  ))
   role       = aws_iam_role.node.name
   policy_arn = "arn:aws:iam::aws:policy/${each.value}"
 }

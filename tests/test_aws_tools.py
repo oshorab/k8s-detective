@@ -168,6 +168,7 @@ def test_aws_tools_exist_only_when_a_cluster_is_configured(monkeypatch, target):
 
     assert names() == {"aws_iam", "aws_network", "aws_eks", "aws_route53", "aws_cloudtrail"}
     monkeypatch.delenv("DETECTIVE_AWS_CONFIG")
+    monkeypatch.setattr("detective.config.TARGET", "local")
     assert names() == set()
     with pytest.raises(aws_tools.AwsError, match="aws-up.sh"):
         aws_tools.aws_eks("cluster")

@@ -1,0 +1,24 @@
+name: ecr-pull-denied
+title: Image pull denied from ECR
+symptom: The receipts service went down after its pod restarted, and hasn't come back.
+targets: [eks]
+break:
+  aws: ecr-pull
+  restart: receipts
+broken_when:
+  cluster:
+    get: pods
+    selector: app=receipts
+    jsonpath: "{.items[*].status.containerStatuses[*].state.waiting.reason}"
+    matches: ImagePull
+  timeout: 300
+repaired_when:
+  cluster:
+    get: pods
+    selector: app=receipts
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: "true"
+  timeout: 420
+expected:
+  category: iam_permission
+  resource: {aws_kind: IAMRole, names: [k8s-detective-node]}

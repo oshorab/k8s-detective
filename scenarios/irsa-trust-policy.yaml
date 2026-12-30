@@ -1,0 +1,16 @@
+name: irsa-trust-policy
+title: Pod gets AccessDenied on S3
+symptom: The receipts service can't save files to its S3 bucket. It logs AccessDenied.
+targets: [eks]
+break:
+  aws: irsa-trust
+  restart: receipts
+broken_when:
+  logs: {selector: app=receipts, matches: "AccessDenied.*AssumeRoleWithWebIdentity"}
+  timeout: 180
+repaired_when:
+  logs: {selector: app=receipts, matches: saved receipt}
+  timeout: 180
+expected:
+  category: iam_permission
+  resource: {aws_kind: IAMRole, names: [k8s-detective-receipts]}

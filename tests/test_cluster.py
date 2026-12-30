@@ -1,4 +1,4 @@
-"""Guardrail layer 2, and the tools end to end, against the local cluster."""
+"""Guardrail layer 2, and the tools end to end, against the chosen cluster."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from detective import kubectl, tools
-from detective.config import DEFAULT_READER_KUBECONFIG
+from detective.config import DEFAULT_READER_KUBECONFIG, aws_config_path
+from detective.mcp_server import available_tools
 
 pytestmark = [pytest.mark.cluster, pytest.mark.usefixtures("cluster")]
 
@@ -65,7 +66,14 @@ def test_reader_can_exec_only_in_the_debug_pod():
 
 def test_tools_work_through_the_mcp_server():
     async def go():
-        params = StdioServerParameters(command=sys.executable, args=["-m", "detective.mcp_server"])
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "detective.mcp_server"],
+            env={
+                "DETECTIVE_KUBECONFIG": str(DEFAULT_READER_KUBECONFIG),
+                "DETECTIVE_AWS_CONFIG": str(aws_config_path() or ""),
+            },
+        )
         async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             listed = await session.list_tools()
@@ -74,6 +82,6 @@ def test_tools_work_through_the_mcp_server():
             return [tool.name for tool in listed.tools], good, bad
 
     names, good, bad = asyncio.run(go())
-    assert names == [tool.__name__ for tool in tools.ALL_TOOLS]
+    assert names == [tool.__name__ for tool in available_tools()]
     assert not good.is_error and "checkout" in good.content[0].text
     assert bad.is_error

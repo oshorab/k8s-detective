@@ -13,7 +13,8 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from detective import tools
+from detective import aws_tools, tools
+from detective.config import aws_target
 from detective.kubectl import KubectlError
 
 SERVER_NAME = "k8s"
@@ -26,15 +27,20 @@ def _report_errors(func: Callable[..., str]) -> Callable[..., str]:
     def wrapper(*args: object, **kwargs: object) -> str:
         try:
             return func(*args, **kwargs)
-        except (tools.RejectedInput, KubectlError) as exc:
+        except (tools.RejectedInput, KubectlError, aws_tools.AwsError) as exc:
             raise ToolError(str(exc)) from exc
 
     return wrapper
 
 
+def available_tools() -> tuple[Callable[..., str], ...]:
+    """The Kubernetes tools, plus the AWS ones when an EKS cluster is configured."""
+    return tools.ALL_TOOLS + (aws_tools.ALL_TOOLS if aws_target() else ())
+
+
 def build_server() -> MCPServer:
     server = MCPServer(SERVER_NAME, log_level="WARNING")
-    for func in tools.ALL_TOOLS:
+    for func in available_tools():
         server.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)(
             _report_errors(func)
         )

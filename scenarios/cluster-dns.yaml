@@ -1,6 +1,7 @@
 name: cluster-dns
 title: Service names don't resolve
 symptom: Checkout requests from the storefront started failing. Nobody deployed the shop today.
+targets: [local]  # AWS manages the DNS config on EKS
 break:
   patches:
     - target: {kind: ConfigMap, name: coredns, namespace: kube-system}

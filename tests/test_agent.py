@@ -26,7 +26,8 @@ def result(**overrides) -> ResultMessage:
     return ResultMessage(**(fields | overrides))
 
 
-def test_agent_gets_only_the_read_only_tools_and_hard_limits():
+def test_agent_gets_only_the_read_only_tools_and_hard_limits(monkeypatch):
+    monkeypatch.setattr("detective.config.TARGET", "local")  # so no AWS tools
     options = agent.build_options("some-model", Limits(max_turns=7, max_budget_usd=0.2), "/tmp")
     assert options.tools == []
     assert options.allowed_tools == [

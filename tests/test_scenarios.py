@@ -1,23 +1,76 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
 
-from detective import scenarios
-from detective.config import SCENARIOS_DIR
+from detective import aws_failures, scenarios
+from detective.config import ROOT, SCENARIOS_DIR
 
-ALL = scenarios.load_all()
+ALL = scenarios.load_all()  # the ones for the chosen cluster
+EVERY = scenarios.load_all(target="local") | scenarios.load_all(target="eks")
+AWS = {name: scenario for name, scenario in EVERY.items() if scenario.break_.aws}
+MANIFESTS = tuple(ROOT / "cluster" / f for f in ("sample-app.yaml", "coredns.yaml", "aws-app.yaml"))
 
 
-@pytest.mark.parametrize("scenario", ALL.values(), ids=ALL.keys())
-def test_scenario_files_are_consistent(scenario):
+@pytest.mark.parametrize("scenario", EVERY.values(), ids=EVERY.keys())
+def test_scenario_files_are_consistent(scenario, monkeypatch):
+    monkeypatch.setattr(scenarios, "HEALTHY_MANIFESTS", MANIFESTS)
     assert (SCENARIOS_DIR / f"{scenario.name}.yaml").exists()
-    assert scenario.break_.patches or scenario.break_.create
+    assert scenario.break_.patches or scenario.break_.create or scenario.break_.aws
     for step in scenario.break_.patches:
         scenarios.healthy_manifest(step.target)
     assert scenario.expected.category != "unknown"
     # The symptom must not name the answer.
     assert str(scenario.expected.category).split("_")[0] not in scenario.symptom.lower()
+
+
+def test_each_aws_failure_has_a_scenario_that_checks_the_repair():
+    assert len(AWS) == 7
+    assert {scenario.break_.aws for scenario in AWS.values()} == set(aws_failures.CHANGES)
+    for scenario in AWS.values():
+        assert scenario.targets == ["eks"]
+        assert scenario.repaired_when is not None
+
+
+def test_names_from_terraform_are_filled_in(tmp_path, monkeypatch):
+    path = tmp_path / "scenario.json"
+    monkeypatch.setattr(scenarios, "SCENARIO_VALUES", path)
+    assert scenarios.render("a: ${x}") == "a: ${x}"  # no cluster yet
+    path.write_text('{"x": "sg-1"}')
+    assert scenarios.render("a: ${x}") == "a: sg-1"
+    with pytest.raises(scenarios.ScenarioError):
+        scenarios.render("a: ${typo}")
+
+
+def test_every_filled_in_name_is_a_terraform_output():
+    outputs = (ROOT / "infra/eks/outputs.tf").read_text()
+    for path in [*SCENARIOS_DIR.glob("*.yaml"), ROOT / "cluster/aws-app.yaml"]:
+        for name in re.findall(r"\$\{(\w+)\}", path.read_text()):
+            assert re.search(rf"^    {name} +=", outputs, re.MULTILINE), name
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "resource", "passed"),
+    [
+        ("irsa-trust-policy", "IAMRole", "k8s-detective-receipts", True),
+        ("irsa-trust-policy", "IAM Role", "arn:aws:iam::1:role/k8s-detective-receipts", True),
+        ("irsa-trust-policy", "AWS::IAM::Role", "k8s-detective-receipts", True),
+        ("irsa-trust-policy", "IAMRole", "k8s-detective-node", False),
+        ("irsa-trust-policy", "ServiceAccount", "receipts", False),
+        ("irsa-trust-policy", "IAMRole", "", False),
+        ("subnet-tags", "Subnet", "k8s-detective-public-0", True),
+        ("subnet-tags", "Subnets", "k8s-detective-public-0, k8s-detective-public-1", True),
+        ("subnet-tags", "Subnet", "k8s-detective-public-0 and other", False),
+        ("missing-access-entry", "EKSAccessEntry", "k8s-detective-deployer", True),
+        ("missing-access-entry", "IAMRole", "k8s-detective-deployer", False),
+    ],
+)
+def test_grading_aws_resources(make_diagnosis, name, kind, resource, passed):
+    scenario = AWS[name]
+    diagnosis = make_diagnosis(scenario.expected.category, kind, resource, "")
+    assert scenarios.grade(scenario, diagnosis).passed is passed
 
 
 def test_unknown_fields_are_rejected(tmp_path):
@@ -54,6 +107,10 @@ def test_break_is_visible_and_reset_restores_health(cluster, scenario):
     try:
         scenarios.apply_break(scenario)
         assert scenarios.request_succeeds() is not scenario.broken_when.request_fails
+        if scenario.repaired_when is not None:
+            # Put back the AWS setting alone. If the symptom goes, it was the cause.
+            scenarios.restore_aws()
+            scenarios.wait_until(scenario.repaired_when, f"{scenario.name}: still broken")
     finally:
         scenarios.reset()
     assert scenarios.request_succeeds()

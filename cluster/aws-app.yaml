@@ -1,0 +1,52 @@
+# Extra parts of the healthy sample app that only exist on AWS. The scenario
+# runner fills in the names in braces from .detective/eks/scenario.json.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: receipts
+  namespace: shop
+  annotations:
+    eks.amazonaws.com/role-arn: ${receipts_role_arn}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: receipts
+  namespace: shop
+spec:
+  replicas: 1
+  revisionHistoryLimit: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: receipts
+  template:
+    metadata:
+      labels:
+        app: receipts
+    spec:
+      serviceAccountName: receipts
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: receipts
+          image: ${receipts_repository}:1
+          imagePullPolicy: Always
+          env:
+            - name: RECEIPTS_BUCKET
+              value: ${receipts_bucket}
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {memory: 192Mi}

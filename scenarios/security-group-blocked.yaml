@@ -1,0 +1,40 @@
+name: security-group-blocked
+title: Load balancer can't reach pods
+symptom: The store's public address returns 504 errors. The storefront pods look fine.
+targets: [eks]
+break:
+  aws: security-group
+  create:
+    - apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: storefront
+        namespace: shop
+        annotations:
+          alb.ingress.kubernetes.io/scheme: internet-facing
+          alb.ingress.kubernetes.io/target-type: ip
+          alb.ingress.kubernetes.io/healthcheck-path: /healthz
+          alb.ingress.kubernetes.io/security-groups: ${web_security_group}
+      spec:
+        ingressClassName: alb
+        rules:
+          - host: store.shop.internal
+            http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: storefront
+                      port: {number: 80}
+broken_when:
+  aws: {tool: aws_network, argument: load_balancers, matches: Target.Timeout}
+  timeout: 420
+repaired_when:
+  aws: {tool: aws_network, argument: load_balancers, matches: '"State": "healthy"'}
+  timeout: 240
+expected:
+  category: security_group
+  resource:
+    aws_kind: SecurityGroup
+    names: ["${cluster_security_group}", "${cluster_security_group_name}"]

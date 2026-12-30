@@ -1,0 +1,99 @@
+{
+  "started": "2026-12-27T21:36:46+00:00",
+  "model": "claude-sonnet-5-6",
+  "trials_per_scenario": 1,
+  "stopped_early": false,
+  "trials": [
+    {
+      "scenario": "external-dns-permission",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "iam_permission",
+      "category": "iam_permission",
+      "resource": "IAMRole/k8s-detective-external-dns",
+      "confidence": "high",
+      "turns": 12,
+      "seconds": 20.2,
+      "cost_usd": 0.0580714,
+      "error": null
+    },
+    {
+      "scenario": "irsa-trust-policy",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "iam_permission",
+      "category": "iam_permission",
+      "resource": "IAMRole/k8s-detective-receipts",
+      "confidence": "high",
+      "turns": 10,
+      "seconds": 18.9,
+      "cost_usd": 0.0415107,
+      "error": null
+    },
+    {
+      "scenario": "subnet-tags",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "subnet_tags",
+      "category": "subnet_tags",
+      "resource": "Subnet/subnet-00d6b7a0e08408dd6",
+      "confidence": "high",
+      "turns": 8,
+      "seconds": 15.3,
+      "cost_usd": 0.0285387,
+      "error": null
+    },
+    {
+      "scenario": "security-group-blocked",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "security_group",
+      "category": "security_group",
+      "resource": "SecurityGroup/sg-06392fe36b2d2145a",
+      "confidence": "high",
+      "turns": 9,
+      "seconds": 15.3,
+      "cost_usd": 0.0343524,
+      "error": null
+    },
+    {
+      "scenario": "ecr-pull-denied",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "iam_permission",
+      "category": "iam_permission",
+      "resource": "IAMRole/k8s-detective-node",
+      "confidence": "high",
+      "turns": 10,
+      "seconds": 18.4,
+      "cost_usd": 0.0518464,
+      "error": null
+    },
+    {
+      "scenario": "ebs-csi-permission",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "iam_permission",
+      "category": "iam_permission",
+      "resource": "IAMRole/k8s-detective-ebs-csi",
+      "confidence": "high",
+      "turns": 9,
+      "seconds": 16.9,
+      "cost_usd": 0.0543039,
+      "error": null
+    },
+    {
+      "scenario": "missing-access-entry",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "cluster_access",
+      "category": "cluster_access",
+      "resource": "EKSAccessEntry/k8s-detective-deployer",
+      "confidence": "high",
+      "turns": 6,
+      "seconds": 16.0,
+      "cost_usd": 0.025732500000000002,
+      "error": null
+    }
+  ]
+}

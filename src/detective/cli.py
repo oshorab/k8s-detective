@@ -18,6 +18,8 @@ from rich.table import Table
 
 from detective import evals, fixes, scenarios
 from detective.agent import Event, Investigation, InvestigationError, investigate
+from detective.aws_failures import TerraformError
+from detective.aws_tools import AwsError
 from detective.config import DEFAULT_MODEL, ROOT, RUNS_DIR, Limits
 from detective.fixes import FixError
 from detective.kubectl import KubectlError
@@ -348,7 +350,15 @@ def main() -> None:
     args = build_parser().parse_args()
     try:
         sys.exit(args.func(args))
-    except (UsageError, KubectlError, ScenarioError, InvestigationError, FixError) as exc:
+    except (
+        UsageError,
+        KubectlError,
+        ScenarioError,
+        InvestigationError,
+        FixError,
+        AwsError,
+        TerraformError,
+    ) as exc:
         Console(stderr=True).print(f"[red]error:[/] {escape(str(exc))}")
         sys.exit(2)
     except KeyboardInterrupt:

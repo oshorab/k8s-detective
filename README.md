@@ -8,8 +8,9 @@ a person approves it.
 **Latest eval:** 30 of 30 runs correct across 10 seeded failures, averaging 10 turns,
 14 seconds and about $0.04 per run. On five harder failures, where the symptom
 points away from the cause, it got 14 of 15. On AWS it diagnosed 7 of 7 failures
-caused by IAM, networking or cluster access, in one run each. All of them are
-small, single-cause failures; see
+caused by IAM, networking or cluster access, in one run each. It also found both of
+two faults, and correctly reported that nothing was wrong, in 3 of 3 runs each. All
+of these are small, seeded failures; see
 [what this does and doesn't show](#what-this-does-and-doesnt-show).
 
 ![A real run: the agent finds the cause of a failure](docs/demo.svg)
@@ -36,7 +37,8 @@ uv run detective apply        # review the fix, then type y to apply it
 ```
 
 Diagnosing a scenario calls the Claude API and usually costs a few cents. Each
-run stops at 25 turns or about $0.50, whichever comes first.
+run stops at 25 turns or about $0.50, whichever comes first. The turn counts below
+can be higher than 25, because they also count tool calls made at the same time.
 
 ## Results
 
@@ -60,7 +62,7 @@ Costs are estimates. Raw data: [`results/local-sonnet-5-6.json`](results/local-s
 Each scenario breaks a healthy app, tells the agent only the symptom, and checks
 two things: the root-cause category, from a fixed list, and the exact resource at
 fault. Both must match. The list had 15 categories for the runs above and on EKS.
-It has 17 now, for the runs below. Reproduce it with:
+It had 17 for the misleading symptoms, and has 18 now. Reproduce it with:
 
 ```bash
 uv run detective eval --trials 3
@@ -84,6 +86,34 @@ agent can't read ConfigMaps, by design, so it has to infer this cause from an
 error that says only `'currency'` and from the Role that lets checkout read
 `store-settings`. The failed run never looked at the Role. The two correct runs
 did, and both said the answer was inferred.
+
+**Two causes, a distraction, or none**, 2026-12-30 (UTC), same model, 3 runs each on
+a local cluster. The agent isn't told how many faults to expect. It passes only if it
+names every cause and adds no extra ones. Raw data:
+[first run](results/local-causes-sonnet-5-6.json),
+[corrected red herring](results/local-red-herring-corrected-sonnet-5-6.json).
+
+| Scenario | What was broken | Correct | Avg turns | Avg time | Avg cost |
+|---|---|---|---|---|---|
+| two-faults | Checkout crashes, and a NetworkPolicy would block it anyway | 3/3 | 13.7 | 25s | $0.065 |
+| nothing-wrong | Nothing: the alert is false | 3/3 | 27.3 | 35s | $0.087 |
+| red-herring, first symptom | Wrong Service port, while an unrelated service crashes | 0/3 | 15.0 | 22s | $0.062 |
+| red-herring, corrected symptom | The same | 3/3 | 14.3 | 20s | $0.059 |
+
+The 0/3 was a badly asked question. The first symptom said "Orders are failing, and
+we're getting crash alerts". All three runs found the real cause of the failing
+orders, and said the crashing service only explained the alerts. Listing it was fair,
+since the symptom asked about both, but the grader counted it as an extra cause. The
+symptom now mentions only the orders. The app, the grader and the agent's prompt
+stayed the same.
+
+`nothing-wrong` took the most work, and its answers had low confidence. The agent
+can't send a test order, so it said it had found no fault, not that orders work.
+
+Allowing several causes, or none, changed the answer format for every scenario. So
+the 15 earlier local ones were run once more each: 14 of 15
+([raw data](results/local-recheck-sonnet-5-6.json)). The miss was `renamed-setting`
+again, with the same "unknown" as before.
 
 **On EKS**, 2026-12-26, same model: 9 of 9 correct, averaging 10.2 turns, 18
 seconds and $0.042 per run. That is one run per scenario, not three, and these are
@@ -113,7 +143,11 @@ setting and checks that the symptom goes away.
 - The perfect scores mean those sets are too easy to show the agent's limits. The
   misleading symptoms took more turns and cost more, but only one run was wrong.
 - The AWS results are one run each, so they are a first look, not a success rate.
-- The failures are seeded and have one cause each. Real incidents are messier.
+- The failures are seeded, and all but one have a single cause. Real incidents are
+  messier.
+- The red herring's 3/3 came after its symptom was corrected, so give it less weight.
+- The answer format has a `no_fault` category and a list for further causes. That
+  tells the agent such answers are possible, though not when to expect them.
 - The app is small, so there are few places for a fault to hide.
 - The agent sees the category list, which narrows the answer. `service_port` and
   `config_key` were added for the harder failures, so they may have helped there.
@@ -160,6 +194,8 @@ someone to type `y` at a terminal. The agent has no tool that can reach it.
 - It uses a separate credential that can patch a few kinds in one namespace.
 - If the resource changed after the preview, the cluster rejects the patch.
 - It checks the result once and reports. It never retries or tries something else.
+- It applies one patch. With two faults, or an unrelated service crashing in the same
+  namespace, it reports what is still broken.
 - Changes to access control or cluster DNS are always left to a person. An agent
   that can edit its own permissions isn't read-only.
 
@@ -195,7 +231,7 @@ Run them with `uv run`. The default model is `claude-sonnet-5-6`; change it with
 
 ```bash
 uv run pytest                      # unit tests, plus read-only cluster checks
-uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 6 minutes)
+uv run pytest -m breaks_cluster    # break, fix and reset the live app (about 10 minutes)
 ./scripts/delete-cluster.sh        # remove the cluster
 ```
 
@@ -228,11 +264,11 @@ balancer or security group settings.
 - [x] Seven AWS failures, with eval results (one run each)
 - [ ] Three runs of each on EKS
 
-**Harder failures.** The ones left need grading that accepts more than one cause,
-or none:
+**Harder failures.**
 
 - [x] Five misleading symptoms, with eval results (local only, three runs each)
-- [ ] Two independent faults at once, where fixing one doesn't restore the app
-- [ ] A red herring: something unrelated is failing more loudly than the real cause
-- [ ] Nothing is wrong: the right answer is "no fault found"
-- [ ] Publish those results, whatever they are
+- [x] Two independent faults at once, where fixing one doesn't restore the app
+- [x] A red herring: something unrelated is failing more loudly than the real cause
+- [x] Nothing is wrong: the right answer is "no fault found"
+- [x] Publish those results, whatever they are
+- [ ] Run the harder failures on EKS

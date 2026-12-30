@@ -45,6 +45,19 @@ def test_a_run_without_an_answer_counts_as_wrong_and_the_eval_continues():
     assert result.cost_usd == 0.5
 
 
+def test_every_cause_is_recorded(make_diagnosis):
+    other = ("network_policy", "NetworkPolicy", "x")
+    several = make_diagnosis("env_config", "Deployment", "checkout", others=[other])
+    trial = evals.record(ALL["two-faults"], 1, answer(several))
+    assert (trial.resource, trial.other_causes, trial.passed) == (
+        "Deployment/checkout",
+        ["network_policy on NetworkPolicy/x"],
+        False,
+    )
+    nothing = evals.record(ALL["nothing-wrong"], 1, answer(make_diagnosis("no_fault", None)))
+    assert nothing.passed and nothing.resource is None
+
+
 def test_the_total_spend_cap_stops_the_eval(make_diagnosis):
     diagnosis = make_diagnosis("selector_mismatch", "Service", "checkout")
     result, order = run_eval(lambda scenario: answer(diagnosis), max_total_usd=1.0)

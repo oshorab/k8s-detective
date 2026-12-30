@@ -1,0 +1,47 @@
+name: two-faults
+title: Checkout crashes, and a policy would block it anyway
+symptom: Customers can't check out. Every order fails.
+break:
+  create:
+    # Lets in pods labeled app=web, which the storefront isn't.
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: checkout-ingress
+        namespace: shop
+      spec:
+        podSelector:
+          matchLabels:
+            app: checkout
+        policyTypes: [Ingress]
+        ingress:
+          - from:
+              - podSelector:
+                  matchLabels:
+                    app: web
+            ports:
+              - port: 8080
+  patches:
+    - target: {kind: Deployment, name: checkout}
+      patch:
+        spec:
+          template:
+            spec:
+              containers:
+                - name: checkout
+                  env:
+                    - name: PAYMENT_API_URL
+                      $patch: delete
+broken_when:
+  cluster:
+    get: pods
+    selector: app=checkout
+    jsonpath: "{.items[*].status.containerStatuses[*].state.waiting.reason}"
+    matches: CrashLoopBackOff
+  request_fails: true
+expected:
+  category: env_config
+  resource: {kind: Deployment, name: checkout}
+  also:
+    - category: network_policy
+      resource: {kind: NetworkPolicy, name: checkout-ingress}

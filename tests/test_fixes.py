@@ -60,6 +60,21 @@ def saved_run(tmp_path, make_diagnosis):
     return tmp_path
 
 
+def test_runs_from_before_several_causes_still_load(saved_run):
+    record = json.loads((saved_run / "result.json").read_text())
+    del record["diagnosis"]["other_causes"]
+    (saved_run / "result.json").write_text(json.dumps(record))
+    assert cli._load_run(saved_run)[1].other_causes == []
+
+
+def test_a_run_that_found_nothing_has_nothing_to_apply(tmp_path, make_diagnosis):
+    diagnosis = make_diagnosis("no_fault", None).model_dump(mode="json")
+    (tmp_path / "result.json").write_text(json.dumps({"diagnosis": diagnosis}))
+    args = cli.build_parser().parse_args(["apply", str(tmp_path)])
+    with pytest.raises(cli.UsageError, match="nothing wrong"):
+        args.func(args)
+
+
 @pytest.mark.parametrize("typed", ["", "n", "yes", "Y"])
 def test_only_an_exact_y_applies(monkeypatch, saved_run, typed):
     monkeypatch.setattr(fixes, "plan", lambda fix: fixes.Plan("services/checkout", "shop", {}, ""))

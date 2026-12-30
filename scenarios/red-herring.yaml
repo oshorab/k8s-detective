@@ -1,0 +1,62 @@
+name: red-herring
+title: An unrelated service crashes loudly
+# The same fault as service-target-port, which is quiet, plus some noise.
+# The symptom leaves the crashes out. It once said "and we're getting crash alerts",
+# which made the noise part of the problem, so naming it was a fair answer.
+symptom: Orders are failing. Every customer gets an error when they check out.
+break:
+  create:
+    # Nothing in the shop calls this.
+    - apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: loyalty-points
+        namespace: shop
+      spec:
+        replicas: 2
+        revisionHistoryLimit: 0
+        selector:
+          matchLabels:
+            app: loyalty-points
+        template:
+          metadata:
+            labels:
+              app: loyalty-points
+          spec:
+            automountServiceAccountToken: false
+            containers:
+              - name: loyalty-points
+                image: python:3.13-alpine
+                command:
+                  - python
+                  - -c
+                  - |
+                    import sys
+                    print("loyalty-points starting", flush=True)
+                    for attempt in range(1, 6):
+                        print(f"ERROR loading points rules, attempt {attempt} of 5", flush=True)
+                    sys.exit("FATAL: required setting POINTS_DB_URL is not set")
+                resources:
+                  requests: {cpu: 25m, memory: 32Mi}
+                  limits: {memory: 96Mi}
+  patches:
+    - target: {kind: Service, name: checkout}
+      patch:
+        spec:
+          ports:
+            - port: 80
+              targetPort: 80
+broken_when:
+  cluster:
+    get: pods
+    selector: app=loyalty-points
+    # Not the state, which moves between Error and CrashLoopBackOff.
+    jsonpath: "{.items[*].status.containerStatuses[*].restartCount}"
+    matches: ^[2-9] [2-9]$
+  logs:
+    selector: app=storefront
+    matches: refused
+  request_fails: true
+expected:
+  category: service_port
+  resource: {kind: Service, name: checkout}

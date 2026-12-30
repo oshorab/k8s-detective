@@ -1,0 +1,146 @@
+{
+  "started": "2026-12-30T06:59:03+00:00",
+  "model": "claude-sonnet-5-6",
+  "trials_per_scenario": 3,
+  "stopped_early": false,
+  "trials": [
+    {
+      "scenario": "two-faults",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "env_config",
+      "category": "env_config",
+      "resource": "Deployment/checkout",
+      "other_causes": [
+        "network_policy on NetworkPolicy/checkout-ingress"
+      ],
+      "confidence": "high",
+      "turns": 12,
+      "seconds": 22.0,
+      "cost_usd": 0.0665705,
+      "error": null
+    },
+    {
+      "scenario": "red-herring",
+      "trial": 1,
+      "passed": false,
+      "expected_category": "service_port",
+      "category": "service_port",
+      "resource": "Service/checkout",
+      "other_causes": [
+        "env_config on Deployment/loyalty-points"
+      ],
+      "confidence": "high",
+      "turns": 16,
+      "seconds": 25.2,
+      "cost_usd": 0.0695886,
+      "error": null
+    },
+    {
+      "scenario": "nothing-wrong",
+      "trial": 1,
+      "passed": true,
+      "expected_category": "no_fault",
+      "category": "no_fault",
+      "resource": null,
+      "other_causes": [],
+      "confidence": "low",
+      "turns": 27,
+      "seconds": 36.0,
+      "cost_usd": 0.0898747,
+      "error": null
+    },
+    {
+      "scenario": "two-faults",
+      "trial": 2,
+      "passed": true,
+      "expected_category": "env_config",
+      "category": "env_config",
+      "resource": "Deployment/checkout",
+      "other_causes": [
+        "network_policy on NetworkPolicy/checkout-ingress"
+      ],
+      "confidence": "high",
+      "turns": 14,
+      "seconds": 27.3,
+      "cost_usd": 0.0665413,
+      "error": null
+    },
+    {
+      "scenario": "red-herring",
+      "trial": 2,
+      "passed": false,
+      "expected_category": "service_port",
+      "category": "service_port",
+      "resource": "Service/checkout",
+      "other_causes": [
+        "env_config on Deployment/loyalty-points"
+      ],
+      "confidence": "high",
+      "turns": 14,
+      "seconds": 21.6,
+      "cost_usd": 0.05914559999999999,
+      "error": null
+    },
+    {
+      "scenario": "nothing-wrong",
+      "trial": 2,
+      "passed": true,
+      "expected_category": "no_fault",
+      "category": "no_fault",
+      "resource": null,
+      "other_causes": [],
+      "confidence": "low",
+      "turns": 27,
+      "seconds": 34.9,
+      "cost_usd": 0.0859649,
+      "error": null
+    },
+    {
+      "scenario": "two-faults",
+      "trial": 3,
+      "passed": true,
+      "expected_category": "env_config",
+      "category": "env_config",
+      "resource": "Deployment/checkout",
+      "other_causes": [
+        "network_policy on NetworkPolicy/checkout-ingress"
+      ],
+      "confidence": "high",
+      "turns": 15,
+      "seconds": 24.6,
+      "cost_usd": 0.0609666,
+      "error": null
+    },
+    {
+      "scenario": "red-herring",
+      "trial": 3,
+      "passed": false,
+      "expected_category": "service_port",
+      "category": "service_port",
+      "resource": "Service/checkout",
+      "other_causes": [
+        "env_config on Deployment/loyalty-points"
+      ],
+      "confidence": "high",
+      "turns": 15,
+      "seconds": 18.8,
+      "cost_usd": 0.055977,
+      "error": null
+    },
+    {
+      "scenario": "nothing-wrong",
+      "trial": 3,
+      "passed": true,
+      "expected_category": "no_fault",
+      "category": "no_fault",
+      "resource": null,
+      "other_causes": [],
+      "confidence": "low",
+      "turns": 28,
+      "seconds": 34.8,
+      "cost_usd": 0.0858156,
+      "error": null
+    }
+  ]
+}

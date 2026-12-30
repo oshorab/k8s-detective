@@ -21,6 +21,7 @@ class Trial(BaseModel):
     expected_category: Category
     category: Category | None = None
     resource: str | None = None
+    other_causes: list[str] = []
     confidence: str | None = None
     turns: int | None = None
     seconds: float | None = None
@@ -58,7 +59,11 @@ def record(scenario: Scenario, number: int, outcome: Investigation | Investigati
         **base,
         passed=grade(scenario, found).passed,
         category=found.category,
-        resource=f"{found.resource.kind}/{found.resource.name}",
+        resource=found.resource and f"{found.resource.kind}/{found.resource.name}",
+        other_causes=[
+            f"{cause.category} on {cause.resource.kind}/{cause.resource.name}"
+            for cause in found.other_causes
+        ],
         confidence=found.confidence,
         turns=outcome.turns,
         seconds=outcome.seconds,

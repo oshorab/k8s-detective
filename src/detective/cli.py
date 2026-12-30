@@ -23,7 +23,7 @@ from detective.aws_tools import AwsError
 from detective.config import DEFAULT_MODEL, ROOT, RUNS_DIR, Limits
 from detective.fixes import FixError
 from detective.kubectl import KubectlError
-from detective.report import Diagnosis, ProposedFix
+from detective.report import Category, Diagnosis, ProposedFix
 from detective.runlog import RunLog
 from detective.scenarios import Grade, Scenario, ScenarioError
 
@@ -66,7 +66,16 @@ def _fix_text(fix: ProposedFix) -> str:
 
 def _show_diagnosis(result: Investigation) -> None:
     found = result.diagnosis
-    where = f"{found.resource.kind}/{found.resource.name} in {found.resource.namespace}"
+    where = "none"
+    if found.resource is not None:
+        where = f"{found.resource.kind}/{found.resource.name} in {found.resource.namespace}"
+    others = "".join(
+        f"\n  - {cause.category} on {escape(f'{cause.resource.kind}/{cause.resource.name}')}: "
+        f"{escape(cause.explanation)}"
+        for cause in found.other_causes
+    )
+    if others:
+        others = f"[bold]Also has to be fixed[/]{others}\n\n"
     evidence = "\n".join(
         f"  - {escape(item.finding)} [dim]({escape(item.source)})[/]" for item in found.evidence
     )
@@ -76,6 +85,7 @@ def _show_diagnosis(result: Investigation) -> None:
             f"[bold]Category[/]    {found.category}\n"
             f"[bold]Resource[/]    {escape(where)}\n"
             f"[bold]Confidence[/]  {found.confidence}\n\n"
+            f"{others}"
             f"[bold]Evidence[/]\n{evidence}\n\n"
             f"[bold]Proposed fix (not applied)[/]\n{escape(found.proposed_fix.summary)}\n\n"
             f"{escape(_fix_text(found.proposed_fix))}",
@@ -89,15 +99,19 @@ def _show_diagnosis(result: Investigation) -> None:
     )
 
 
+def _expected_text(scenario: Scenario) -> str:
+    return ", and ".join(str(cause) for cause in scenario.expected.causes)
+
+
 def _show_grade(scenario: Scenario, grade: Grade) -> None:
     def mark(ok: bool) -> str:
         return "[green]correct[/]" if ok else "[red]wrong[/]"
 
-    expected = scenario.expected
     console.print(
-        f"Category: {mark(grade.category_correct)} (expected {expected.category})\n"
-        f"Resource: {mark(grade.resource_correct)} "
-        f"(expected {expected.resource.kind}/{expected.resource.name})"
+        f"Category: {mark(grade.category_correct)}\n"
+        f"Resource: {mark(grade.resource_correct)}\n"
+        f"Number of causes: {mark(grade.count_correct)}\n"
+        f"Expected: {_expected_text(scenario)}"
     )
 
 
@@ -128,9 +142,9 @@ def cmd_investigate(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
-    table = Table("Scenario", "Failure", "Expected category")
+    table = Table("Scenario", "Failure", "Expected answer")
     for scenario in scenarios.load_all().values():
-        table.add_row(scenario.name, scenario.title, scenario.expected.category)
+        table.add_row(scenario.name, scenario.title, _expected_text(scenario))
     console.print(table)
     return 0
 
@@ -190,7 +204,8 @@ def _show_results(result: evals.EvalResult) -> None:
     console.print(f"{result.model}, estimated total cost ${result.cost_usd:.2f}")
     for trial in result.trials:
         if not trial.passed:
-            answer = trial.error or f"answered {trial.category} on {trial.resource}"
+            causes = [f"{trial.category} on {trial.resource}", *trial.other_causes]
+            answer = trial.error or f"answered {', and '.join(causes)}"
             console.print(f"[red]wrong:[/] {trial.scenario} #{trial.trial}: {escape(answer)}")
     if result.stopped_early:
         console.print("[yellow]Stopped early: reached --max-total.[/]")
@@ -248,7 +263,8 @@ def _latest_run() -> Path:
 def _load_run(directory: Path) -> tuple[dict, Diagnosis]:
     try:
         record = json.loads((directory / "result.json").read_text())
-        return record, Diagnosis.model_validate(record["diagnosis"])
+        # Runs saved before there could be several causes don't have the field.
+        return record, Diagnosis.model_validate({"other_causes": [], **record["diagnosis"]})
     except FileNotFoundError as exc:
         raise UsageError(f"{directory} has no result.json") from exc
     except (KeyError, ValueError) as exc:
@@ -271,6 +287,8 @@ def _show_diff(diff: str) -> None:
 def cmd_apply(args: argparse.Namespace) -> int:
     directory = args.run or _latest_run()
     record, diagnosis = _load_run(directory)
+    if diagnosis.category == Category.no_fault:
+        raise UsageError("that run found nothing wrong, so there is nothing to apply")
     console.print(f"[bold]Root cause:[/] {escape(diagnosis.root_cause)}")
     console.print(f"[bold]Fix:[/] {escape(diagnosis.proposed_fix.summary)}\n")
     plan = fixes.plan(diagnosis.proposed_fix)

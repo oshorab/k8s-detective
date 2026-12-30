@@ -1,0 +1,11 @@
+name: nothing-wrong
+title: False alarm
+symptom: An alert says checkout is down and customers can't order. Find out what broke.
+break: {}
+broken_when:
+  cluster:
+    get: pods
+    jsonpath: "{.items[*].status.containerStatuses[*].ready}"
+    matches: ^true( true){2,3}$ # three pods, or four on EKS
+expected:
+  category: no_fault

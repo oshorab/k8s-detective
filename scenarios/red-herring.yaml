@@ -1,7 +1,9 @@
 name: red-herring
 title: An unrelated service crashes loudly
 # The same fault as service-target-port, which is quiet, plus some noise.
-symptom: Orders are failing, and we're getting crash alerts from the shop namespace.
+# The symptom leaves the crashes out. It once said "and we're getting crash alerts",
+# which made the noise part of the problem, so naming it was a fair answer.
+symptom: Orders are failing. Every customer gets an error when they check out.
 break:
   create:
     # Nothing in the shop calls this.

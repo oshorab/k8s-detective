@@ -52,7 +52,7 @@ def test_the_new_kinds_of_failure_do_not_give_themselves_away():
     # It must not learn that there are two faults, that one is noise, or that all is well.
     hints = {
         "two-faults": ("two", "both", "also", "faults", "polic", "network", "config"),
-        "red-herring": ("unrelated", "loyalty", "port", "service", "connection"),
+        "red-herring": ("unrelated", "loyalty", "crash", "port", "service", "connection"),
         "nothing-wrong": ("false", "healthy", "fine", "maybe", "might", "if anything"),
     }
     for name, words in hints.items():
